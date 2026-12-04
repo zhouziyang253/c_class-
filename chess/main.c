@@ -1,4 +1,5 @@
 # include <stdio.h>
+#include <stdlib.h>
 
 #define CHESSLEN 15
 
@@ -42,7 +43,14 @@ void drawChess( char chessboard[CHESSLEN][CHESSLEN]){
                 printf("\n");
         }
 }
-
+//清理棋盘，调试用，目前不知道有没有用
+void clear_board(char chessboard[CHESSLEN][CHESSLEN]){
+    for (i=0;i<CHESSLEN;i++){
+        for (j = 0;j<CHESSLEN;j++){
+            chessboard[i][j]='o';
+        }
+    }
+}
 //写棋子
 void play(char chessboard[CHESSLEN][CHESSLEN],int x ,int y,int color){
     chessboard[x][y] = color;
@@ -128,7 +136,6 @@ int countchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y, int d){
 //考虑这里的一个方向上的五个连子，如果是4个B和一个o就说明这里会出现禁手
 int fourchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int d){
     int start,nx,ny,step;
-    chessboard[x][y]='B';
     //start定义不同的起点
     for (start = -4;start<=0;start++){
         int black=0,empty=0,ok=1; //ok用于判断这个起点是否有效（是否在界内，以及是否有白子）
@@ -177,24 +184,25 @@ int threelive(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int d,int depth){
 
 //留出depth考虑更加完整的假三情况（12.1）
 int forbid_chess(char chessboard[CHESSLEN][CHESSLEN],int x, int y,int depth){
+    chessboard[x][y]='B'; //统一使用复制之后清除，防止出现遗漏
     int three=0,four=0,five=0,over=0;
-    int bad=0;
+    int bad=0; //用来监控双四和三三
     int d,n; //d是方向，四个方向；n是连子数量
     for (d =0;d<4;d++){
         n = countchess(chessboard,x,y,d);
         if (n==5) five =1;
         if (n>=6) over++;
     }
-    if (five) return 0;
-    else if (over) return 1;
+    if (five) bad=0;
+    else if (over) bad=1;
     else{
-    for (d =0;d<4;d++){
-        if (fourchess(chessboard,x,y,d)){
-            four++;
+        for (d =0;d<4;d++){
+            if (fourchess(chessboard,x,y,d)){
+                four++;
+            }
+            else if (threelive(chessboard,x,y,d,depth)) three++;
         }
-        else if (threelive(chessboard,x,y,d,depth)) three++;
-    }
-    if (four>=2||three>=2) bad = 1;
+        if (four>=2||three>=2) bad = 1;
     }
     // if (threelive>=2) return 1;
     chessboard[x][y] = 'o';//还原，因为判断四连的时候家里一个临时的子,注意前面不能直接返回，需要使用bad，因为直接返回会跳过这个还原
@@ -204,6 +212,176 @@ int forbid_chess(char chessboard[CHESSLEN][CHESSLEN],int x, int y,int depth){
 
 //悔棋
 //本质上可以使用play这个函数，把颜色改成o就可以了
+
+/*机器下棋的算法*/
+//搜索附近棋子的个数
+//判断周围是否有棋子
+int near_chess(char chessboard[CHESSLEN][CHESSLEN],int i, int j, int range){
+    int di,dj;
+    for (di = -range;di<=range;di++){
+        for(dj = -range;dj<=range;dj++){
+            int ni = i +di;
+            int nj = j+dj;
+
+            if (!inside(ni,nj)) continue; //不在界内直接跳过
+            if(chessboard[ni][nj]!='o') return 1; //附近有棋子
+
+        }
+    }
+    return 0; //周围没有棋子
+}
+
+int possible_position(char chessboard[CHESSLEN][CHESSLEN],int moves[225][3],int range,char color){
+    int i ,j ,count=0;
+    int chessnum=0;
+    for (i=0;i<CHESSLEN;i++){
+        for (j=0;j<CHESSLEN;j++){
+            if (chessboard[i][j]!='o') chessnum =1 ;//表示有棋子
+        }
+    }
+    //没有棋子的时候下正中间
+    if(!chessnum){
+        moves[0][0]=7;
+        moves[0][1]=7;
+        moves[0][2]=color;
+        return 1;// 返回有一个棋子可以选择
+    }
+
+    for (i =0;i<CHESSLEN;i++){
+        for(j=0;j<CHESSLEN;j++){
+            //考虑空点，同时要求周围有棋子；这里两个if是用来判断这两个条件的，只要有一个不满足，就说明这是候选点
+            if(chessboard[i][j]!='o') continue;
+            if(!near_chess(chessboard,i,j,range)) continue; 
+            //标记候选点
+            moves[count][0]=i;
+            moves[count][1]=j;
+            moves[count][2]=color;
+            count++;
+        }
+    }
+    return count;
+}
+
+/*用来给单个点打分*/
+int point_score(char chessboard[CHESSLEN][CHESSLEN],int x,int y,char color){
+    int d,start,step;
+    int score =0;
+
+    if (chessboard[x][y]!='o') return 0; //对于不是空白的点打0分
+
+    chessboard[x][y]=color;
+    for (d=0;d<4;d++){ //四个方向
+        for (start=-4;start<=0;start++){
+            //统计这里的棋子的数量，分为自己的和对方的（包括出界的情况）
+            int favor = 0;
+            int opposite =0;
+            for(step=0;step<5;step++){
+                int nx = x+(start+step)*dx[d];
+                int ny = y+(start+step)*dy[d];
+                //超出范围不再考虑
+                if(!inside(nx,ny)){
+                    opposite=1;
+                    break;
+                }
+                if(chessboard[nx][ny]==color) favor++;
+                //else表示这里不是自己的棋子，同时不能是空格
+                else if (chessboard[nx][ny]!='o') {
+                    opposite =1;
+                    break;
+                }
+            }
+            //如果这次的选取不恰当（越界或者出现对方的子）
+            if(opposite) continue;
+            if (favor==5) score+=100000;
+            else if (favor==4) score+=10000;
+            else if (favor==3) score+=1000;
+            else if (favor==2) score+=100;
+            else score+=10;
+
+        }
+    }
+    chessboard[x][y]='o'; //还原
+    return score;
+}
+
+
+//ai下棋——输出一个结果表示是否有棋子可下，然后int* px,int*py都是使用指针进行传值（下棋的位置）
+//depth 表示禁手程度
+int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
+    int moves[225][3];
+    int n,k;
+    int best=-1,bx=-1,by=-1,bestdist=0;
+    char opposite; //对手的棋子颜色
+    if (color=='B') opposite='W';
+    else opposite = 'B';
+
+    n = possible_position(chessboard,moves,2,color);
+    if (n<=0) return 0;
+    //这是检查自己是否可以取胜，不过感觉这个其实可以合并一下两种情况，到时候再看
+    for (k=0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        int win;
+
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+
+        chessboard[x][y]=color;
+        win=Win(chessboard,color);
+        chessboard[x][y]='o';
+
+        if (win){
+            *px = x;
+            *py = y;
+            return 1;
+        }
+    }
+    //堵住对手的五连
+    for(k=0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        int win;
+        //检查这里是否是禁手
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        if (opposite =='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+
+        chessboard[x][y] = opposite;
+        win = Win(chessboard,opposite);
+        chessboard[x][y] = 'o';
+        if(win){
+            *px = x;
+            *py = y;
+            return 1;
+        }
+
+    }
+
+    //没有胜负，minmax
+    for(k=0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        int attack,defend,score,dist;
+
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+
+        attack = point_score(chessboard,x,y,color);
+        defend = point_score(chessboard,x,y,opposite);
+        score = 10*attack+9*defend;
+        dist = abs(x-7)+abs(y-7);
+
+        if(bx == -1||score>best||(score==best&&dist<bestdist)){
+            bx = x;
+            by = y;
+            best =score;
+            bestdist = dist;
+        }
+    }
+    if (bx == -1) return 0; //前面都没有进入，表示没有可以下子的地方
+
+    *px = bx;
+    *py = by;
+    return 1;
+}
+
 
 int main(void){
     // int i ,j ,x,y;
@@ -216,10 +394,97 @@ int main(void){
         chessboard[i][j] = 'o';
     }
     drawChess(chessboard);
+    int mode,side ;//选择人机对战还是人人对战
+    char ai,human;
+    //输入保护
+    while(1){
+        printf("Please choose the mode(input the number):\n1:human vs human\n2:human vs ai\n");
+        int result = scanf(" %d",&mode);
+        if (result !=1){
+                printf("The input is invalid,please input right information of the mode.\n");
+                int ch;
+                //防止在linux中间按下ctrl+D使得后面出现EOF的情况导致的死循环，后面也是一样的
+                if((ch=getchar())==EOF){
+                    printf("Input closed.");
+                    return 0;
+                }
+                while((ch=getchar())!=EOF&&ch!='\n'); //遇到不合法的输入，使用getchar清空输入框（stdin）
+                continue;
+            }
+        else if (mode!=1&&mode!=2){
+            printf("please input the right number.\n");
+            continue;
+        }
+        else break;
+    }
+
+    if (mode==2){
+        while(1){
+            printf("Please choose your side(input the number):\n1:You are B(black)\n2:You are W(white)\n");
+            int result = scanf(" %d",&side);
+        if (result !=1){
+                printf("The input is invalid,please input right information of the your choice.\n");
+                int ch;
+                //防止在linux中间按下ctrl+D使得后面出现EOF的情况导致的死循环，后面也是一样的
+                if((ch=getchar())==EOF){
+                    printf("Input closed.");
+                    return 0;
+                }
+                while((ch=getchar())!=EOF&&ch!='\n'); //遇到不合法的输入，使用getchar清空输入框（stdin）
+                continue;
+            }
+        else if (side!=1&&side!=2){
+            printf("please input the right number.\n");
+            continue;
+        }
+        else break;
+        }
+    }
+    
+    if(mode==2){
+        if(side == 1){
+            ai ='W';
+            human = 'B';
+        }
+        else {
+            ai ='B';
+            human = 'W';
+        }
+    }
 
     char state = 'y';
     color = 'B';
     while (state =='y'){
+        if(mode == 2&&color == ai){
+            int ax,ay;
+            printf("AI is thinking...\n");
+            if(!ai_chess(chessboard,color,&ax,&ay,0)){
+                printf("there is no legal position for ai.");
+                break;
+            }
+
+            printf("AI set the chess at(%d,%d)\n",ax,ay);
+            chessboard[ax][ay]=color;
+            drawChess(chessboard);
+
+            chesshistory[count][0]=ax;
+            chesshistory[count][1]=ay;
+            chesshistory[count][2]=color;
+            count++;
+            
+            if (Win(chessboard,color)){
+                printf("AI(%c) wins the game.\n",color);
+                break;
+            }
+            if (count==CHESSLEN*CHESSLEN){
+                printf("The chess table is full, White chess win.\n");
+                break;
+            }
+            if (color =='B') color ='W';
+            else color = 'B';
+            continue;
+        }
+
         printf("This is the round of %c \n",color);
 
         /*输入阶段*/
@@ -231,6 +496,11 @@ int main(void){
             if (result!=2){
                 printf("The input is invalid,please input right information of the location.\n");
                 int ch;
+                //防止在linux中间按下ctrl+D使得后面出现EOF的情况导致的死循环（12.2）
+                if((ch=getchar())==EOF){
+                    printf("Input closed.");
+                    return 0;
+                }
                 while((ch=getchar())!=EOF&&ch!='\n'); //遇到不合法的输入，使用getchar清空输入框（stdin）
                 continue;
             }
