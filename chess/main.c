@@ -1,8 +1,10 @@
 # include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHESSLEN 15
 #define MAX_FORBID_DEPTH 4
+#define NO_MOVE -1
 
 int countchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y, int d); //记录几连的
 int fourchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int d);
@@ -12,6 +14,7 @@ int dx[4] ={0,-1,1,1};
 int dy[4] ={1,0,1,-1};
 //d=0，横向向右； d =1，竖直向上； d=2时，向右下角； d=3，右上角。
 
+char notes[CHESSLEN*CHESSLEN][64]; //用来写笔记
 int chesshistory[225][3]; /*这个地方使用三维数组，0，1分别存xy；2存颜色*/
 
 int i,j;
@@ -44,13 +47,61 @@ void drawChess( char chessboard[CHESSLEN][CHESSLEN]){
                 printf("\n");
         }
 }
-//清理棋盘，调试用，目前不知道有没有用
+//清理棋盘
 void clear_board(char chessboard[CHESSLEN][CHESSLEN]){
     for (i=0;i<CHESSLEN;i++){
         for (j = 0;j<CHESSLEN;j++){
             chessboard[i][j]='o';
         }
     }
+}
+
+//清理棋子历史
+void clear_history(void){
+    int k;
+    for (k = 0;k<CHESSLEN*CHESSLEN;k++){
+        chesshistory[k][0]=NO_MOVE;
+        chesshistory[k][1]=NO_MOVE;
+        chesshistory[k][2]='o';
+    }
+}
+
+//清除笔记
+void clear_notes(void){
+    int k;
+    for (k=0;k<CHESSLEN*CHESSLEN;k++){
+        notes[k][0] = '\0'; //清零
+    }
+}
+
+//保存笔记
+void save_notes(const char *filename,int count){
+    char name[128];
+    snprintf(name,sizeof name,"%s.note",filename);//将文件名称存为filename.note
+    FILE *f =fopen(name,"w");
+    if(f==NULL){perror("Save note:"); return;}//直接提前结束
+    for (int k =0; k<count;k++){
+        if(notes[k][0]!='\0'){
+            fprintf(f,"%d %s",k+1,notes[k]);
+        }
+    }
+    fclose(f);
+}
+
+//加载笔记
+void load_notes(const char *filename){
+    char name[128],line[128],text[64];
+    int step;
+    snprintf(name,sizeof name,"%s.note",filename);
+    FILE *f = fopen(name,"r");
+    if (f==NULL) return;
+    while(fgets(line,sizeof line,f)!=NULL){
+        if (sscanf(line,"%d %63[^\n]",&step,text)!=2) continue; //这里不能用%63s，默认会把前面有空格的地方全部去掉，使用%63就好了
+        if (step<1||step>CHESSLEN*CHESSLEN) continue;
+        strcpy(notes[step-1],text); //将text复制到notes里面
+    }
+    fclose(f);
+
 }
 //写棋子
 void play(char chessboard[CHESSLEN][CHESSLEN],int x ,int y,int color){
@@ -276,14 +327,14 @@ int count_real_threes(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int depth)
                     break;
                 }
             }
-            if (bad = 1||nb!=3||no!=1) continue;
+            if (bad == 1||nb!=3||no!=1) continue;
             //补上eo这个地方构成四连，看这个四连是不是活四
             //要求是这个四的两侧一定要是o，然后外面不能是B，否则就是多连了
             {
                 int l = start -1;
                 int r = start +4;
                 int lx = x + l*dx[d];
-                int ly = y + l*dx[d];
+                int ly = y + l*dy[d];
                 int rx = x + r*dx[d];
                 int ry = y + r*dy[d];
 
@@ -583,6 +634,138 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
 }
 
 
+int save_game(const char* filename,int count){
+    FILE *fptr;
+    fptr = fopen(filename,"w");
+    if(fptr==NULL){
+        perror("Error no openning file:");
+        return 0;
+    }
+    for (int k=0;k<count;k++){
+        fprintf(fptr,"%d %d %c\n",chesshistory[k][0],chesshistory[k][1],chesshistory[k][2]);
+    }
+    fclose(fptr);
+    return 1;
+}
+
+//直接加载到chesshistory里面去
+int load_game(const char* filename,char chessboard[CHESSLEN][CHESSLEN],int* count){
+    FILE *fptr;
+    fptr = fopen(filename,"r");
+    if (fptr==NULL){
+        perror("Load game:");
+        return -1;
+    }
+
+    char tmp[CHESSLEN][CHESSLEN];//用来临时对比的
+    int a,b;
+    clear_board(tmp);
+
+
+    int n=0;//已经读取的步数
+    int ok =1;
+    char line[128];//临时用来写的区域
+
+    while(fgets(line,sizeof line,fptr)!=NULL){
+        int x,y;
+        char c;
+
+        //解析文件判断
+        if (sscanf(line,"%d %d %c",&x,&y,&c)!=3) ok =0;
+        else if (!inside(x,y)) ok=0;
+        else if (n>=CHESSLEN*CHESSLEN) ok =0;
+        else if (c != ((n%2==0)?'B':'W')) ok =0; //对于不是交替落子的情况
+        else if (tmp[x][y]!='o') ok =0;
+        else {
+            tmp[x][y] = c;
+            chesshistory[n][0] = x;
+            chesshistory[n][1] = y;
+            chesshistory[n][2] = c;
+            n++;
+        }    
+    }
+
+    fclose(fptr);
+    //清除历史记录chesshistory
+    if (!ok||n==0) {
+        printf("The file \"%s\" is damaged.\n",filename);
+        clear_history();
+        return -1;
+    }
+    
+    //全部都符合，写入棋盘
+    for (a=0;a<CHESSLEN;a++){
+        for (b=0;b<CHESSLEN;b++){
+            chessboard[a][b] = tmp[a][b];
+        }
+    }
+
+    *count = n;
+    color = (n%2==0)?'B':'W';
+    return n;
+}
+
+//
+void replay_game(int count){
+    if (count<=0){
+        printf("There is no move in this game.\n");
+        return;
+    }
+    char board[CHESSLEN][CHESSLEN];
+    int step=0; //已经走了的步数
+    while(1){
+        int a,b,k;
+
+        //重建棋盘到step
+        clear_board(board);
+        for (k=0;k<step;k++){
+            if(chesshistory[k][0]== NO_MOVE)break;
+            board[chesshistory[k][0]][chesshistory[k][1]] = chesshistory[k][2];
+        }
+        drawChess(board);
+
+        if (step>0){
+            printf("Move %d:%c at (%d %d)\n",step,chesshistory[step-1][2],chesshistory[step-1][0],chesshistory[step-1][1]);
+            printf("Note:%s\n",notes[step-1][0]!='\0'?notes[step-1]:"(None)");
+        }
+        else{
+            printf("Start position.\n");
+        }
+
+        if(step==count){
+            if(Win(board,'B')) printf("Result: B has won!\n");
+            else if (Win(board,'W')) printf("Result: W has won!\n");
+            else printf("Result: ent of the game.\n");
+        }
+
+        printf("\n[n]ext [b]ack [m]ark [q]uit:");
+        char cmd;
+        if (scanf(" %c",&cmd)!=1) return;
+        if (cmd == 'q') break;
+        else if (cmd=='b') {
+            if (step>0) step--;
+        }
+        else if (cmd=='n') {
+            if (step<count) step++;
+        }
+        else if (cmd = 'm') {
+            if (step==0) {
+                printf("There is no move to make notes.\n");
+                continue;
+            }
+            printf("Note for move %d:(no more than 63 chars):\n",step);
+
+            int ch;
+            while((ch=getchar())!=EOF&&ch!='\n'); //清除多余的换行符号
+            if(fgets(notes[step-1],64,stdin)!=NULL){
+                int len = strlen(notes[step-1]); //获取这一行的长度，去掉最后的\n，改成\0
+                if (len>0 &&notes[step-1][len-1]=='\n') notes[step-1][len-1] = '\0';
+            }
+        } 
+    }
+}
+
+
 int main(void){
     // int i ,j ,x,y;
     int x,y;
@@ -598,7 +781,7 @@ int main(void){
     char ai,human;
     //输入保护
     while(1){
-        printf("Please choose the mode(input the number):\n1:human vs human\n2:human vs ai\n");
+        printf("Please choose the mode(input the number):\n1:human vs human\n2:human vs ai\n3:review\n");
         int result = scanf(" %d",&mode);
         if (result !=1){
                 printf("The input is invalid,please input right information of the mode.\n");
@@ -611,11 +794,38 @@ int main(void){
                 while((ch=getchar())!=EOF&&ch!='\n'); //遇到不合法的输入，使用getchar清空输入框（stdin）
                 continue;
             }
-        else if (mode!=1&&mode!=2){
+        else if (mode!=1&&mode!=2&&mode!=3){
             printf("please input the right number.\n");
             continue;
         }
         else break;
+    }
+
+    if (mode ==3){
+        while(1){
+            char filename[100];
+            printf("Please input the file to review(*.txt):\n");
+            if (scanf(" %99s",filename)!=1) break;
+
+            count = 0;
+            clear_history();
+            clear_notes();
+            if (load_game(filename,chessboard,&count)<0){
+                printf("Review failed,please check the file.");
+            }
+            else {
+                load_notes(filename);
+                printf("%d moves loaded.\n",count);
+                replay_game(count);
+                save_notes(filename,count);
+            }
+
+            printf("Review anthor game?(y/n)\n");
+            char again;
+            if (scanf(" %c",&again)!=1) break;
+            if (again != 'y') break; 
+        }
+        return 0;
     }
 
     if (mode==2){
@@ -705,12 +915,22 @@ int main(void){
                 continue;
             }
             if (x==-1&&y==-1){ //表示悔棋
-                if (count ==0){
+                if (mode==2){
+                    if (count<2){
+                        printf("There is no chess to undo.\n");
+                        continue;
+                    }
+                    undo = 2;
+                }
+                else{
+                    if (count ==0){
                     printf("There is no chess to undo.\n");
                     continue;  //继续回到输入坐标的代码
-                }
+                    }
                 undo = 1; //表示正常悔棋
-                break; //退出输入程序
+                }
+                break;
+                
             }
 
             if (x>=CHESSLEN||x<0||y>=CHESSLEN||y<0){
@@ -730,11 +950,19 @@ int main(void){
         }
 
         //悔棋
-        if(undo == 1){
-            count--;
-            play(chessboard,chesshistory[count][0],chesshistory[count][1],'o');
+        if(undo>0){
+            int k;
+            for (k=0;k<undo;k++){
+                count--;
+                play(chessboard,chesshistory[count][0],chesshistory[count][1],'o');
+            }
             drawChess(chessboard);
-            color = chesshistory[count][2];
+            if (mode ==2){
+                color = human;
+            }
+            else{
+                color = chesshistory[count][2];
+            }
             printf("Already undo.Then these is the round of %c.\n",color);
             continue; //回到输入位置的代码
         }
@@ -757,6 +985,26 @@ int main(void){
         color = 'W';
     }
     printf("Thank you.");
+    printf("do you want to save this game?(y/n):\n");
+    char answer;
+    char filename[100];
+    scanf(" %c",&answer);
+    if (answer=='y') {
+        printf("Please input the name of the file(*.txt)(no more than 99 words):\n");
+        scanf(" %99s",filename);
+        char cover='y'; //默认保存
+        FILE *check = fopen(filename,"r"); 
+        if(check!=NULL){
+            fclose(check);
+            printf("File \"%s\" already exists.Do you want to cover it?(y/n)",filename);
+            scanf(" %c",&cover);
+        }
+        if(cover=='y'){
+            if(save_game(filename,count)) printf("Saved to \"%s\".\n",filename);
+        }
+        else printf("Cancelled. File not saved.\n");
+    }
+    
     return 0;
 }
 
