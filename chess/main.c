@@ -5,6 +5,21 @@
 #define CHESSLEN 15
 #define MAX_FORBID_DEPTH 4
 #define NO_MOVE -1
+#define FORBID_BUDGET 2000000L //设置单次最大的禁手扫描次数
+#define CACHE_SIZE 256 //缓存的大小
+
+
+static long forbid_calls = 0; //统计调用次数
+int cache_used[CACHE_SIZE];
+int cache_x[CACHE_SIZE];
+int cache_y[CACHE_SIZE];
+int cache_val[CACHE_SIZE]; //这个是判断这个点(x,y)是否是禁点
+int cache_board[CACHE_SIZE][CHESSLEN][CHESSLEN]; //这个缓存页中间的棋盘
+
+int cache_next = 0; //下一次写在哪一页缓存
+int budget_hit = 0;//是否真的超出了预算
+int cached_hit = 0;//缓存使用的次数（调试用）
+
 
 int countchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y, int d); //记录几连的
 int fourchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int d);
@@ -42,8 +57,9 @@ void drawChess( char chessboard[CHESSLEN][CHESSLEN]){
     printf("\n");
     for (i = 0;i<CHESSLEN;i++){
         printf("%2d",i);
-            for (j = 0;j<CHESSLEN;j++)
+            for (j = 0;j<CHESSLEN;j++){
                 printf(" %c ",chessboard[i][j]);
+            }
                 printf("\n");
         }
 }
@@ -106,6 +122,34 @@ void load_notes(const char *filename){
 //写棋子
 void play(char chessboard[CHESSLEN][CHESSLEN],int x ,int y,int color){
     chessboard[x][y] = color;
+}
+
+//找有没有满足条件的缓存页
+int cache_find(char board[CHESSLEN][CHESSLEN],int x,int y,int *val){
+    int k;
+    for (k=0;k<CACHE_SIZE;k++){
+        if (!cache_used[k]) continue; //空页的直接跳
+        if (cache_x[k]!=x) continue; //x不符合直接跳
+        if (cache_y[k]!=y) continue; //y不符合直接跳
+        if (memcmp(cache_board[k],board,CHESSLEN*CHESSLEN)!=0) continue; //棋盘不一致的时候直接跳
+
+        *val = cache_val[k];//找到了，直接抄答案
+        return 1;
+    }
+    return 0;
+}
+
+//写入缓存页
+void cache_put(char board[CHESSLEN][CHESSLEN],int x,int y,int val){
+    int k = cache_next;
+    cache_next = (cache_next+1)%CACHE_SIZE;
+
+    cache_x[k] = x;
+    cache_y[k] = y;
+    cache_used[k] = 1;
+    cache_val[k] = val;
+    memcpy(cache_board[k],board,CHESSLEN*CHESSLEN); //复制这个数组到缓存页
+
 }
 
 //判断胜利
@@ -299,6 +343,7 @@ int count_fours(char chessboard[CHESSLEN][CHESSLEN],int x,int y){
 //depth表示递归的次数上限
 int count_real_threes(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int depth){
     int d,start,step,total=0;
+    (void) depth;
 
     for (d=0;d<4;d++){
         int threes[8][3];//用来放知道的三连偏移
@@ -348,8 +393,8 @@ int count_real_threes(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int depth)
                 int r2x = x + r2*dx[d];
                 int r2y = y + r2*dy[d];
 
-                if (!inside(l2x,l2y)&&chessboard[l2x][l2y]=='B') continue;
-                if (!inside(r2x,r2y)&&chessboard[r2x][r2y]=='B') continue;
+                if (inside(l2x,l2y)&&chessboard[l2x][l2y]=='B') continue;
+                if (inside(r2x,r2y)&&chessboard[r2x][r2y]=='B') continue;
             }
 
             //收集三个黑子的位置
@@ -387,17 +432,35 @@ int count_real_threes(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int depth)
 
                 if(real[found]) continue;
 
-                //判断是不是禁手点，但是这里需要限制深度 depth表示已经使用了多少层
-                if(depth>=MAX_FORBID_DEPTH){
-                    real[found] = 1; //超出最大的层数，那么这个就默认是一个活三；
-                }
-                else{
+                {
                     int x0 = x + eo*dx[d];
                     int y0 = y + eo*dy[d];
-                    if (!forbid_chess(chessboard,x0,y0,depth+1)) {
-                        real[found]= 1;
+                    if (!forbid_chess(chessboard,x0,y0,0)){
+                        real[found] = 1;
                     }
                 }
+                //判断是不是禁手点，但是这里需要限制深度 depth表示已经使用了多少层
+                // if(depth>=MAX_FORBID_DEPTH){
+                //     int five = 0,over =0, dd; //直接判断，不再递归
+                //     chessboard[x0][y0] = 'B';
+                //     for (dd=0;dd<4;dd++){
+                //         int nn = countchess(chessboard,x0,y0,dd);
+                //         if (nn==5) five = 1;
+                //         if (nn>=6) over = 1;
+                //     }
+                //     int ff =count_fours(chessboard,x0,y0);
+                //     chessboard[x0][y0]='o';
+
+                //     if (five) real[found] = 1;
+                //     else if (over) real[found] = 0;
+                //     else if (ff>=2) real[found]=0;
+                //     else real[found] = 1;//三连判断不了，直接默认不是禁手
+                // }
+                // else{
+                //     if (!forbid_chess(chessboard,x0,y0,depth+1)) {
+                //         real[found]= 1;
+                //     }
+                // }
             }
         }
         //统计
@@ -406,8 +469,8 @@ int count_real_threes(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int depth)
             for (k=0;k<nt;k++) {
                 if (real[k]) total++;
             }
-
         }
+        if (total>=2) return total; //已经足够判断了就不需要再次判断了
     }
     return total;
 }
@@ -439,6 +502,21 @@ int threelive(char chessboard[CHESSLEN][CHESSLEN],int x,int y,int d,int depth){
 
 //留出depth考虑更加完整的假三情况（12.1）
 int forbid_chess(char chessboard[CHESSLEN][CHESSLEN],int x, int y,int depth){
+    int cached;
+    (void) depth;
+    
+    //对比缓存页是否有判断
+    if (cache_find(chessboard,x,y,&cached)){
+        cached_hit++;
+        return cached;
+    }
+
+    //超出单次禁手判断就不判断了，认为这个点不是禁手点
+    if (++forbid_calls > FORBID_BUDGET) {
+        budget_hit =  1;
+        return 0;
+    } 
+
     chessboard[x][y]='B'; //统一使用复制之后清除，防止出现遗漏
     int three=0,four=0,five=0,over=0;
     int bad=0; //用来监控双四和三三
@@ -457,6 +535,9 @@ int forbid_chess(char chessboard[CHESSLEN][CHESSLEN],int x, int y,int depth){
     }
     // if (threelive>=2) return 1;
     chessboard[x][y] = 'o';//还原，因为判断四连的时候家里一个临时的子,注意前面不能直接返回，需要使用bad，因为直接返回会跳过这个还原
+    
+    if (!budget_hit) cache_put(chessboard,x,y,bad); //没超过边界的存到缓存里面去
+
     return bad;
 }
 
@@ -555,7 +636,89 @@ int point_score(char chessboard[CHESSLEN][CHESSLEN],int x,int y,char color){
     return score;
 }
 
+//数一下字符串s中间p棋型的出现的次数
+int count_s(const char* s,const char* p){
+    int c =0;
+    int i,j;
 
+    for (i=0;s[i]!='\0';i++){
+        for (j = 0;p[j]!='\0';j++){
+            if s[i+j]!=p[j] break; //对比这里的p是否在s之中
+        }
+        if p[j] == '\0' c++;
+    }
+    return c; //返回出现的次数
+}
+
+int line_pattenrs(const char* line){
+    //棋盘的棋型，使用static就只要初始化一次
+    static const char pats[][7] = {
+        //使用1表示自己的子，使用0表示没有子，使用2表示对方的子或者是遇到边界
+        "11111",                                      // 五连 
+        "011110",                                     // 活四：两头都空 
+        "011112", "211110", "11011", "10111", "11101", // 冲四 / 跳四 
+        "01110", "010110", "011010",                   //* 活三 / 跳活三 
+        "001112", "211100", "010112", "211010", "011012", "210110",
+        "10011", "11001", "10101",                     //眠三
+        "001100", "001010", "010100",                  // 活二 
+        "000112", "211000", "001012", "210100", "010012", "210010", "10001" // 眠二 
+        }
+    static const int points[]={
+        1000000,
+        100000,
+        10000,10000,10000,
+        1000,1000,1000,
+        100,100,100,100,100,100,
+        100,100,100,
+        10,10,10,
+        1,1,1,1,1,1,1
+    }
+    int k ,score =0;
+    int n = sizeof(pats)/sizeof(pats[0]); //有多少情况
+
+    for (k = 0;k<n;k++){
+        score += count_s(line,pats[k])*points[k];
+    }
+    return score;
+}
+
+//一整个棋盘的分数估计
+int points_color(cahr board[CHESSLEN][CHESSLEN],char color){
+    int score = 0;
+    int d,i,j;
+
+    for (d=0;d<4;d++){
+        for (i=0;i<CHESSLEN;i++){
+            for (j=0;j<CHESSLEN;j++){
+                if (inside(i-dx[d],j-dy[d])) continue; //这个方向的前方一个子仍然在棋盘中间说明这个子不是扫描的起点
+                
+                char line[20];
+                int len = 0;
+                int cx = i,cy =j;
+                
+                line[len]='2';//表示一个端点
+                len++;
+                while (inside(cx,cy))
+                {
+                    char v = board[cx][cy];
+
+                    if (v==color) line[len] = '1';//表示自己的棋子
+                    else if (v == 'o') line[len] = '0' ;//表示空格
+                    else line[len] = '2'//表示对手棋子
+                    len++;
+                    cx+=dx[d];
+                    cy+=dy[d];
+                }
+                line[len]='2';//另一个端点
+                len++;
+                line[len]='\0';
+
+                score+=line_pattenrs(line);
+            }
+        }
+    }
+    return score;
+}
 //ai下棋——输出一个结果表示是否有棋子可下，然后int* px,int*py都是使用指针进行传值（下棋的位置）
 //depth 表示禁手程度
 int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
@@ -566,44 +729,41 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
     if (color=='B') opposite='W';
     else opposite = 'B';
 
+    forbid_calls = 0;//统计一次下棋决定的禁手判断
+    budget_hit = 0;
+    cached_hit = 0;
     n = possible_position(chessboard,moves,2,color);
     if (n<=0) return 0;
-    //这是检查自己是否可以取胜，不过感觉这个其实可以合并一下两种情况，到时候再看
+    // 自己可以一步取胜
     for (k=0;k<n;k++){
         int x = moves[k][0];
         int y = moves[k][1];
-        int win;
-
-        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
-
         chessboard[x][y]=color;
-        win=Win(chessboard,color);
+        int win=Win(chessboard,color);
         chessboard[x][y]='o';
-
-        if (win){
-            *px = x;
-            *py = y;
-            return 1;
-        }
+        if (!win) continue;
+        //黑棋要排除长连
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        *px = x;
+        *py = y;
+        return 1;
     }
-    //堵住对手的五连
+
+    // 堵住对手的五连
     for(k=0;k<n;k++){
         int x = moves[k][0];
         int y = moves[k][1];
-        int win;
-        //检查这里是否是禁手
-        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
-        if (opposite =='B'&&forbid_chess(chessboard,x,y,depth)) continue;
-
         chessboard[x][y] = opposite;
-        win = Win(chessboard,opposite);
+        int win = Win(chessboard,opposite);
         chessboard[x][y] = 'o';
-        if(win){
-            *px = x;
-            *py = y;
-            return 1;
-        }
-
+        if (!win) continue;
+        //我是守方，在这里落子也要检查我的禁手
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        //对手是黑棋时，长连对他是输棋，不用堵
+        if (opposite=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        *px = x;
+        *py = y;
+        return 1;
     }
 
     //没有胜负，minmax
@@ -626,6 +786,7 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
             bestdist = dist;
         }
     }
+    printf("[debug] forbid_calls=%ld, cached_hit=%d\n", forbid_calls, cached_hit); //调试用
     if (bx == -1) return 0; //前面都没有进入，表示没有可以下子的地方
 
     *px = bx;
@@ -748,7 +909,7 @@ void replay_game(int count){
         else if (cmd=='n') {
             if (step<count) step++;
         }
-        else if (cmd = 'm') {
+        else if (cmd == 'm') {
             if (step==0) {
                 printf("There is no move to make notes.\n");
                 continue;
@@ -942,6 +1103,7 @@ int main(void){
                 continue;
             }
 
+            forbid_calls = 0;
             if (color =='B'&&forbid_chess(chessboard,x,y,depth)){
                 printf("This is not permitted due to the rule, please input the right position.\n");
                 continue;
