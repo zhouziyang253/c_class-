@@ -1,6 +1,7 @@
 # include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h> //计时使用
 
 #define CHESSLEN 15
 #define MAX_FORBID_DEPTH 4
@@ -209,6 +210,27 @@ int Win(char chessboard[CHESSLEN][CHESSLEN],char color){
     return (r||s||t||l);
 }
 
+//只扫描一个点的方法
+int win_at (char b[CHESSLEN][CHESSLEN],int x,int y,char color){
+    int d,s;
+    for (d=0;d<4;d++){
+        int cnt = 1;
+        for (s = 1;;s++){
+            int nx = x + s*dx[d];
+            int ny = y + s*dy[d];
+            if (!inside(nx,ny)||b[nx][ny]!=color) break;
+            cnt++;
+        }
+        for (s = 1;;s++){
+            int nx = x - s*dx[d];
+            int ny = y - s*dy[d];
+            if (!inside(nx,ny)||b[nx][ny]!=color) break;
+            cnt++;
+        }
+        if (cnt>=5) return 1;
+    }
+    return 0;
+}
 
 //针对禁手的函数判定
 int countchess(char chessboard[CHESSLEN][CHESSLEN],int x,int y, int d){
@@ -636,20 +658,21 @@ int point_score(char chessboard[CHESSLEN][CHESSLEN],int x,int y,char color){
     return score;
 }
 
-//数一下字符串s中间p棋型的出现的次数
+//数一下字符串s中间p棋型的出现的次数（暂时不用）
 int count_s(const char* s,const char* p){
     int c =0;
     int i,j;
 
     for (i=0;s[i]!='\0';i++){
         for (j = 0;p[j]!='\0';j++){
-            if s[i+j]!=p[j] break; //对比这里的p是否在s之中
+            if (s[i+j]!=p[j]) break; //对比这里的p是否在s之中
         }
-        if p[j] == '\0' c++;
+        if (p[j] == '\0') c++;
     }
     return c; //返回出现的次数
 }
 
+//暂时不用
 int line_pattenrs(const char* line){
     //棋盘的棋型，使用static就只要初始化一次
     static const char pats[][7] = {
@@ -662,17 +685,17 @@ int line_pattenrs(const char* line){
         "10011", "11001", "10101",                     //眠三
         "001100", "001010", "010100",                  // 活二 
         "000112", "211000", "001012", "210100", "010012", "210010", "10001" // 眠二 
-        }
+        };
     static const int points[]={
         1000000,
         100000,
-        10000,10000,10000,
+        10000,10000,10000,10000,10000,
         1000,1000,1000,
         100,100,100,100,100,100,
         100,100,100,
         10,10,10,
         1,1,1,1,1,1,1
-    }
+    };
     int k ,score =0;
     int n = sizeof(pats)/sizeof(pats[0]); //有多少情况
 
@@ -680,10 +703,10 @@ int line_pattenrs(const char* line){
         score += count_s(line,pats[k])*points[k];
     }
     return score;
-}
+}   
 
-//一整个棋盘的分数估计
-int points_color(cahr board[CHESSLEN][CHESSLEN],char color){
+//一整个棋盘的分数估计（暂时不用）
+int points_color(char board[CHESSLEN][CHESSLEN],char color){
     int score = 0;
     int d,i,j;
 
@@ -704,7 +727,7 @@ int points_color(cahr board[CHESSLEN][CHESSLEN],char color){
 
                     if (v==color) line[len] = '1';//表示自己的棋子
                     else if (v == 'o') line[len] = '0' ;//表示空格
-                    else line[len] = '2'//表示对手棋子
+                    else line[len] = '2';//表示对手棋子
                     len++;
                     cx+=dx[d];
                     cy+=dy[d];
@@ -719,6 +742,7 @@ int points_color(cahr board[CHESSLEN][CHESSLEN],char color){
     }
     return score;
 }
+//可以加上VCF使用，针对薄弱点
 //ai下棋——输出一个结果表示是否有棋子可下，然后int* px,int*py都是使用指针进行传值（下棋的位置）
 //depth 表示禁手程度
 int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
@@ -778,7 +802,13 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
         defend = point_score(chessboard,x,y,opposite);
         score = 10*attack+9*defend;
         dist = abs(x-7)+abs(y-7);
-
+        
+        //分散式点统计，采用了棋型判断
+        // chessboard[x][y] = color;
+        // attack =  points_color(chessboard,color);
+        // defend = points_color(chessboard,opposite);
+        // score = 10*attack+9*defend;
+        // chessboard[x][y] = 'o';
         if(bx == -1||score>best||(score==best&&dist<bestdist)){
             bx = x;
             by = y;
