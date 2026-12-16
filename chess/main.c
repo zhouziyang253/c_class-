@@ -8,8 +8,17 @@
 #define NO_MOVE -1
 #define FORBID_BUDGET 2000000L //设置单次最大的禁手扫描次数
 #define CACHE_SIZE 256 //缓存的大小
+#define SE_WIN 100000000 //已经赢了的分数
+#define SE_INF (10*SE_WIN) //无穷大
+#define SE_LEAF_CONTAINERS 24
+#define SE_MAX_MOVE 7 //内节点展开七个
+#define SE_ROOT_MOVES 10
 
 
+static int se_root_depth = 0;//用来记录深度
+static long se_nodes = 0; //搜索了多少个点
+static int time_stop = 0; //时间到了吗？
+static clock_t se_deadline; //截止时间 
 static long forbid_calls = 0; //统计调用次数
 int cache_used[CACHE_SIZE];
 int cache_x[CACHE_SIZE];
@@ -658,6 +667,124 @@ int point_score(char chessboard[CHESSLEN][CHESSLEN],int x,int y,char color){
     return score;
 }
 
+//用来决定先搜索哪一个，因此很粗糙
+int se_order_score(char b[CHESSLEN][CHESSLEN],int x,int y,char me,char opp){
+    int s=0,d,k;
+    for (d = 0;d <4;d++){
+        for (k = -2;k <= 2;k++){
+            if (k==0) continue;
+            int nx = x + k*dx[d];
+            int ny = y + k*dy[d];
+            if (!inside(nx,ny)) continue;
+            if (b[nx][ny]==me) s+=(3-abs(k))*2; //用来记录自己的棋子在周围的2格之内的妻子数量，*2是因为比对手的重要
+            if (b[nx][ny]==opp) s+=(3-abs(k));//用来记录棋子的数量，用减法表示远近的搜索的权重不一样
+        }
+    }
+    return s;
+}
+
+int se_leaf_eval(char b[CHESSLEN][CHESSLEN],char me){
+    char opp = (me=='B')?'W':'B';
+    int moves[225][3];
+    int n = possible_position(b,moves,2,me);
+    int quick[225],t,a,pick;
+    int best_me = 0,best_opp = 0;
+
+    //粗排
+    for (t=0;t<n;t++){
+        quick[t] = 10*se_order_score(b,moves[t][0],moves[t][1],me,opp)+9*se_order_score(b,moves[t][0],moves[t][1],opp,me);
+    }
+
+    //保证前limit个是最大的
+    int limit = (n<SE_LEAF_CONTAINERS)?n:SE_LEAF_CONTAINERS;
+    for (a=0;a<limit;a++){
+        pick = a;
+        for (t=a+1;t<n;t++) if (quick[t]>quick[pick]) pick = t;
+        if (pick!=a){
+            //交换
+            int temp= quick[a]; quick[a] = quick[pick] ;quick[pick] = temp;
+            int tempx = moves[a][0]; moves[a][0] = moves[pick][0]; moves[pick][0] = tempx; 
+            int tempy = moves[a][1]; moves[a][1] = moves[pick][1]; moves[pick][1] = tempy; 
+        }
+    }
+
+    //只是对前面limit个进行计算
+    for (t = 0;t<limit;t++){
+        int v1 = point_score(b,moves[t][0],moves[t][1],me);
+        int v2 = point_score(b,moves[t][0],moves[t][1],opp);
+        if (best_me<v1) best_me = v1;
+        if (best_opp<v2) best_opp = v2;
+    }
+    return best_me-best_opp;
+}   
+
+//depth 还要搜几层 
+//alpha:我已经能保证的分数（下界）
+//beta:对手能保证把我压到的分数（上界）
+int se_negamax(char b[CHESSLEN][CHESSLEN],int depth,int alpha,int beta,char color){
+    se_nodes++;
+
+    //每256个点查一下时间
+    if ((se_nodes%256)==0 &&clock()>se_deadline) {
+        time_stop = 1;
+        return 0;
+    }
+
+    //到叶子的底部就返回评估值
+    if(depth == 0) return se_leaf_eval(b,color);
+
+    char opp = (color=='B')?'W':'B';
+    int moves[225][3];
+    int n = possible_position(b,moves,2,color);
+
+    if (n<=0) return 0;
+
+    //排序保存前SE_MAX_MOVE个候选点
+    int quick[225],t;
+    for (t=0;t<n;t++){
+        quick[t] = 10*point_score(b,moves[t][0],moves[t][1],color)+9*point_score(b,moves[t][0],moves[t][1],opp);
+    }
+    int limit = (n<SE_MAX_MOVE)?n:SE_MAX_MOVE;
+    for (int a = 0;a<limit;a++){
+        int pick = a;
+        for (t=a+1;t<n;t++) if (quick[t]>quick[pick]) pick = t;
+        if (pick!=a){
+            //交换
+            int temp= quick[a]; quick[a] = quick[pick] ;quick[pick] = temp;
+            int tempx = moves[a][0]; moves[a][0] = moves[pick][0]; moves[pick][0] = tempx; 
+            int tempy = moves[a][1]; moves[a][1] = moves[pick][1]; moves[pick][1] = tempy; 
+        }
+    }
+
+    //禁手判断对前三层进行
+    int from_root = se_root_depth - depth; //离根节点的距离
+    int checks = (from_root<=2)?limit:2;
+    int checked = 0;
+
+    int best = -SE_INF;
+    for (int a=0;a<limit;a++){
+        int x = moves[a][0];
+        int y = moves[a][1];
+        //禁手
+        if (color =='B'&& checked<checks){
+            checked++;
+            if (forbid_chess(b,x,y,0)) continue;
+        }
+
+        b[x][y] = color;
+        int value;
+        if (win_at(b,x,y,color)) value = SE_WIN - depth; //越早获胜越好
+        else value = - se_negamax(b,depth-1,-beta,-alpha,opp);//转换视角
+        b[x][y] = 'o';
+
+        //剪枝与截停
+        if (value > best) best = value;
+        if (best > alpha) alpha = best;
+        if (alpha >= beta) break; 
+        if (time_stop) return 0; //这一层直接放掉
+    }
+    return best;
+}
 //数一下字符串s中间p棋型的出现的次数（暂时不用）
 int count_s(const char* s,const char* p){
     int c =0;
@@ -746,6 +873,107 @@ int points_color(char board[CHESSLEN][CHESSLEN],char color){
 //ai下棋——输出一个结果表示是否有棋子可下，然后int* px,int*py都是使用指针进行传值（下棋的位置）
 //depth 表示禁手程度
 int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
+    int moves[225][3];
+    int n,k;
+    int best=-1,bx=-1,by=-1,bestdist=0;
+    char opposite; //对手的棋子颜色
+    if (color=='B') opposite='W';
+    else opposite = 'B';
+
+    forbid_calls = 0;//统计一次下棋决定的禁手判断
+    budget_hit = 0;
+    cached_hit = 0;
+    n = possible_position(chessboard,moves,2,color);
+    if (n<=0) return 0;
+    // 自己可以一步取胜
+    for (k=0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        chessboard[x][y]=color;
+        int win=Win(chessboard,color);
+        chessboard[x][y]='o';
+        if (!win) continue;
+        //黑棋要排除长连
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        *px = x;
+        *py = y;
+        return 1;
+    }
+
+    // 堵住对手的五连
+    for(k=0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        chessboard[x][y] = opposite;
+        int win = Win(chessboard,opposite);
+        chessboard[x][y] = 'o';
+        if (!win) continue;
+        //我是守方，在这里落子也要检查我的禁手
+        if (color=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        //对手是黑棋时，长连对他是输棋，不用堵
+        if (opposite=='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+        *px = x;
+        *py = y;
+        return 1;
+    }
+
+    //没有胜负，使用negamax,depth权重无
+    int quick[225],t;
+    for(t=0;t<n;t++){
+        quick[t] = 10*se_order_score(chessboard,moves[t][0],moves[t][1],color,opposite)+9*se_order_score(chessboard,moves[t][0],moves[t][1],opposite,color);
+    
+    }
+    
+    for (int a=0;a<n-1;a++){
+        int pick = a;
+        for (t=a+1;t<n;t++) if (quick[t]>quick[pick]) pick = t;
+        if (pick!=a){
+            int temp = quick[a]; quick[a] = quick[pick]; quick[pick] = temp;
+            int tempx = moves[a][0]; moves[a][0] = moves[pick][0]; moves[pick][0] = tempx;
+            int tempy = moves[a][1]; moves[a][1] = moves[pick][1]; moves[pick][1] = tempy;
+        }
+    }
+
+    se_deadline = clock() + (clock_t)(3.0*CLOCKS_PER_SEC);  //三秒
+    int bx2 = -1,by2 = -1;
+    for (int depth=2; depth<=8; depth+=2){
+        se_root_depth = depth;
+        se_nodes = 0;
+        time_stop = 0;
+
+        int alpha = -SE_INF;
+        int cx = -1, cy = -1, cv = -SE_INF;
+
+        for (t=0;t<n && t<SE_ROOT_MOVES;t++){
+            int x = moves[t][0];
+            int y = moves[t][1];
+
+            if (color =='B'&&forbid_chess(chessboard,x,y,depth)) continue;
+
+            chessboard[x][y] = color;
+            int value;
+            if (win_at(chessboard,x,y,color)) value = SE_WIN;
+            else value = -se_negamax(chessboard,depth-1,-SE_INF,-alpha,opposite);
+            chessboard[x][y] = 'o';
+
+            if (value>cv) {cv = value;cx =x;cy =y;}
+            if (value>alpha) alpha = value;
+            if (time_stop) break;
+        }
+        if (time_stop) break;
+            bx2 = cx;
+            by2 = cy;
+        }
+    if (bx2<0){
+        bx2 = moves[0][0];
+        by2 = moves[0][1]; 
+    }
+    *px = bx2;
+    *py = by2;
+    return 1;
+}
+
+int ai_chess_old(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
     int moves[225][3];
     int n,k;
     int best=-1,bx=-1,by=-1,bestdist=0;
