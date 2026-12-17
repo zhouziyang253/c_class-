@@ -683,6 +683,315 @@ int se_order_score(char b[CHESSLEN][CHESSLEN],int x,int y,char me,char opp){
     return s;
 }
 
+//数不同类型的四（五个窗口）四子一空，黑漆排除会变长连的假四
+int shape_count_fours(char b[CHESSLEN][CHESSLEN],int x,int y,char color){
+    int d,start,step,total = 0;
+    for (d=0;d<4;d++){
+        int seen[8][4],ns =0;
+        for (start = -4;start<=0;start++){
+            int nb =0,no = 0,bad = 0,eo =0;
+            for(step = 0;step<5;step++){
+                int off= step+start;
+                int nx = x+off*dx[d];
+                int ny = y+off*dy[d];
+                if (!inside(nx,ny)) {
+                    bad = 1;
+                    break;
+                }
+                if (b[nx][ny]==color) nb++;
+                    else if (b[nx][ny]=='o'){
+                    no++;
+                    eo = off;
+                    }  
+                else{
+                    bad = 1;
+                    break;
+                }
+            }
+            if (bad==1||nb!=4||no!=1) continue;
+
+            if (color=='B'){
+                int o1 = start-1;
+                int o2 = start+5;
+                int n1x = x+o1*dx[d];
+                int n1y = y+o1*dy[d];
+                int n2x = x+o2*dx[d];
+                int n2y = y+o2*dy[d];
+                if (inside(n1x,n1y)&&b[n1x][n1y]==color) continue;
+                if (inside(n2x,n2y)&&b[n2x][n2y]==color) continue;
+            }
+
+            int cur[4],cnt=0;
+            for (step = 0;step<5;step++){
+                int off = start+step;
+                if (off==eo) continue;
+                cur[cnt++] = off;
+            }
+            int repeat = 0;
+            int k,i;
+            for (k = 0;k<ns;k++){
+                int same = 1;
+                for (i = 0;i<4;i++){
+                    if (seen[k][i]!=cur[i]) {
+                        same = 0;
+                        break;
+                    }
+                }
+                if (same){
+                    repeat = 1;
+                    break;
+                }
+            }
+            if (!repeat){
+                for (i = 0;i<4;i++){
+                    seen[ns][i] = cur[i];
+                }
+                ns++;
+                total++;
+            }
+        }
+    }
+    return total;
+}
+
+int shape_count_open_fours(char b[CHESSLEN][CHESSLEN],int x,int y,char color){
+    int d,step,start,total = 0;
+    for (d=0;d<4;d++){
+        for (start= -3;start<=0;start++){
+            int all = 1;
+            for (step=0;step<4;step++){
+                int nx = x+(start+step)*dx[d];
+                int ny = y+(start+step)*dy[d];
+                if(!inside(nx,ny)||b[nx][ny]!=color) {
+                    all = 0;
+                    break;
+                }
+            }
+            if (!all) continue;
+            {
+                int l = start-1;
+                int r = start+4;
+                int lx = x+l*dx[d];
+                int ly = y+l*dy[d];
+                int rx = x+r*dx[d];
+                int ry = y+r*dy[d];
+                if (!inside(lx,ly)||b[lx][ly]!='o') continue;
+                if (!inside(rx,ry)||b[rx][ry]!='o') continue;
+                if (color =='B'){
+                    int l2=start-2,r2=start+5;
+                    int l2x=x+l2*dx[d],l2y=y+l2*dy[d];
+                    int r2x=x+r2*dx[d],r2y=y+r2*dy[d];
+                    if(inside(l2x,l2y)&&b[l2x][l2y]==color) continue;
+                    if(inside(r2x,r2y)&&b[r2x][r2y]==color) continue; 
+                }
+                total++;
+            }
+        }
+    }
+    return total;
+}
+
+//数三的不同种类
+void shape_count_threes(char b[CHESSLEN][CHESSLEN],int x,int y,char color,int *open_three,int *jump_three,int *sleep_three){
+    int d,start,step;
+    int ot = 0,jt =0 ,st = 0;//分别代表活三，跳三，眠三
+    for(d = 0;d<4;d++){
+        int seen[8][3],kind[8],ns = 0;
+        for (start = -3;start <= 0;start++){
+            int nb = 0,no = 0,bad = 0,eo = 0;
+            for (step=0;step<4;step++){
+                int off = step+start;
+                int nx = x+off*dx[d];
+                int ny = y+off*dy[d];
+                if (!inside(nx,ny)) {
+                    bad = 1;
+                    break;
+                }
+                if (b[nx][ny]==color)nb++;
+                else if (b[nx][ny]=='o') {
+                    no++;
+                    eo = off;
+                } 
+                else {
+                    bad =1;
+                    break;
+                }
+            }
+            if (bad||nb!=3||no!=1) continue;
+
+            int l = start -1;
+            int r = start+4;
+            int lx = x + l*dx[d];
+            int ly = y + l*dy[d];
+            int rx = x + r*dx[d];
+            int ry = y + r*dy[d];
+            if (inside(lx,ly)&&b[lx][ly]==color) continue;
+            if (inside(rx,ry)&&b[rx][ry]==color) continue;//两边有相同颜色的子，说明不能放在三里面，应该放到四
+            int l_open = (inside(lx,ly)&&b[lx][ly]=='o');
+            int r_open = (inside(rx,ry)&&b[rx][ry]=='o');
+            if (!l_open&&!r_open) continue; //两侧都有子，说明不能发展，不考虑
+
+            int l_legal = l_open,r_legal = r_open;
+            if (color=='B'){
+                int l2x=x+(start-2)*dx[d],l2y=y+(start-2)*dy[d];
+                int r2x=x+(start+5)*dx[d],r2y=y+(start+5)*dy[d];
+                if(l_open&&inside(l2x,l2y)&&b[l2x][l2y]==color) l_legal=0; //黑棋构成长连，不用计入
+                if(r_open&&inside(r2x,r2y)&&b[r2x][r2y]==color) r_legal=0;
+            }
+            int ways = l_legal+r_legal; //可以延伸的位置
+            if (ways == 0) continue;
+            int k;
+            if (ways==2){
+                if (eo==start+1||eo == start+2){
+                    k = 3;//空子在中间位置，跳活三
+                }
+                else {
+                    k= 2;//直连活三
+                }
+            }
+            else k =1;//这个是眠三
+
+            //去重
+            int cur[3],cnt = 0;
+            for (step=0;step<4;step++){
+                int off = start + step;
+                if (off==eo) continue;
+                cur[cnt++] = off;
+            }
+
+            int idx=-1,k2,i;
+            for (k2=0;k2<ns;k2++){
+                int same = 1;
+                for (i=0;i<3;i++){
+                    if (seen[k2][i]!=cur[i]){
+                        same=0;
+                        break;
+                    }
+                }
+                if (same){
+                    idx = k2;
+                    break;
+                }
+            }
+            if (idx==-1){
+                idx = ns;
+                for (i=0;i<3;i++) seen[ns][i] = cur[i];
+                kind[ns] = 0;
+                ns++;
+            }
+            if (kind[idx]<k) kind[idx]=k; //保留更强的类别
+        }
+        {
+            int i;
+            for (i=0;i<ns;i++){
+                if (kind[i]==3) jt++; //跳三
+                else if (kind[i]==2) ot++; //直活三
+                else if (kind[i]==1) st++;//眠三
+            }
+        }
+    }
+    *open_three = ot;
+    *jump_three = jt;
+    *sleep_three = st;
+}
+
+
+//数二：3格窗口2子 1 空，补上后连续3子open_two=活二数量，sleep_two=眠二数量
+void shape_count_twos(char b[CHESSLEN][CHESSLEN],int x,int y,char color,int *open_two,int *sleep_two){
+    int d,start,step;
+    int otc=0,stc=0;
+    for(d=0;d<4;d++){
+        int seen[8][2],kind[8],ns=0;
+        for(start=-2;start<=0;start++){
+            int nb=0,no=0,bad=0,eo=0;
+            for(step=0;step<3;step++){
+                int off=start+step;
+                int nx=x+off*dx[d],ny=y+off*dy[d];
+                if(!inside(nx,ny)){bad=1;break;}
+                if(b[nx][ny]==color) nb++;
+                else if(b[nx][ny]=='o'){no++;eo=off;}
+                else {bad=1;break;}
+            }
+            if(bad||nb!=2||no!=1) continue;
+
+            int l=start-1,r=start+3;
+            int lx=x+l*dx[d],ly=y+l*dy[d];
+            int rx=x+r*dx[d],ry=y+r*dy[d];
+            if(inside(lx,ly)&&b[lx][ly]==color) continue;
+            if(inside(rx,ry)&&b[rx][ry]==color) continue;
+            int l_open=(inside(lx,ly)&&b[lx][ly]=='o');
+            int r_open=(inside(rx,ry)&&b[rx][ry]=='o');
+            if(!l_open&&!r_open) continue;
+
+            //防止把跳三的一部分重复算成活二
+            if(l_open){
+                int l2x=x+(start-2)*dx[d],l2y=y+(start-2)*dy[d];
+                if(inside(l2x,l2y)&&b[l2x][l2y]==color) continue;
+            }
+            if(r_open){
+                int r2x=x+(start+4)*dx[d],r2y=y+(start+4)*dy[d];
+                if(inside(r2x,r2y)&&b[r2x][r2y]==color) continue;
+            }
+
+            int ways=l_open+r_open;
+            int k=(ways==2)?2:1;   //2=活二，1=眠二
+
+            int cur[2],cnt=0;
+            for(step=0;step<3;step++){
+                int off=start+step;
+                if(off==eo) continue;
+                cur[cnt++]=off;
+            }
+            int idx=-1,k2,i;
+            for(k2=0;k2<ns;k2++){
+                int same=1;
+                for(i=0;i<2;i++) if(seen[k2][i]!=cur[i]){same=0;break;}
+                if(same){idx=k2;break;}
+            }
+            if(idx==-1){
+                idx=ns;
+                for(i=0;i<2;i++) seen[ns][i]=cur[i];
+                kind[ns]=0;
+                ns++;
+            }
+            if(kind[idx]<k) kind[idx]=k;
+        }
+        { int i;
+          for(i=0;i<ns;i++){
+              if(kind[i]==2) otc++;
+              else if(kind[i]==1) stc++;
+          }
+        }
+    }
+    *open_two=otc; *sleep_two=stc;
+}
+
+//加分
+int shape_points(char b[CHESSLEN][CHESSLEN],int x,int y,char color){
+    int fours,openf,ot,jt,st,open2,sleep2;
+    int points =0;
+    b[x][y] = color;
+    //统计这里的活四，四的个数，各种三的个数
+    fours = shape_count_fours(b,x,y,color);
+    openf = shape_count_open_fours(b,x,y,color);
+    shape_count_threes(b,x,y,color,&ot,&jt,&st);
+    shape_count_twos(b,x,y,color,&open2,&sleep2);
+    b[x][y] = 'o';
+
+    if(openf>0) points=1000000;
+    else if(fours>=2) points=500000;
+    else if (fours>=1&&(ot+jt)>=1) points = 300000;
+    else if ((ot+jt)>=2) points = 200000;
+    else if(fours>=1) points=50000;
+    else if((ot+jt)>=1) points=10000+2000*jt;
+    else if(st>=1) points=1000+200*st;
+    //累加二的情况
+    points += 500*open2 + 50*sleep2;
+    return points;
+}
+
+
+//利用nagamax算策略，粗排，未启用
 int se_leaf_eval(char b[CHESSLEN][CHESSLEN],char me){
     char opp = (me=='B')?'W':'B';
     int moves[225][3];
@@ -709,14 +1018,89 @@ int se_leaf_eval(char b[CHESSLEN][CHESSLEN],char me){
     }
 
     //只是对前面limit个进行计算
-    for (t = 0;t<limit;t++){
-        int v1 = point_score(b,moves[t][0],moves[t][1],me);
-        int v2 = point_score(b,moves[t][0],moves[t][1],opp);
-        if (best_me<v1) best_me = v1;
-        if (best_opp<v2) best_opp = v2;
+        for (t = 0;t<limit;t++){
+        int xx = moves[t][0];
+        int yy = moves[t][1];
+        int p1 = point_score(b,xx,yy,me);
+        int p2 = point_score(b,xx,yy,opp);
+        int s1 = shape_points(b,xx,yy,me);
+        int s2 = shape_points(b,xx,yy,opp);
+        int v1 = p1 + 2*s1;   //局内测试得到
+        int v2 = p2 + 2*s2;
+
+        //黑棋的高分如果是长连（禁手），不能算成有效威胁
+        if (best_me<v1){
+            if (!(me=='B' && s1>=100000 && forbid_chess(b,xx,yy,0))) best_me = v1;
+        }
+        if (best_opp<v2){
+            if (!(opp=='B' && s2>=100000 && forbid_chess(b,xx,yy,0))) best_opp = v2;
+        }
     }
     return best_me-best_opp;
-}   
+}
+    // for (t = 0;t<limit;t++){
+    //     int v1 = point_score(b,moves[t][0],moves[t][1],me);
+    //     int v2 = point_score(b,moves[t][0],moves[t][1],opp);
+    //     if (best_me<v1) best_me = v1;
+    //     if (best_opp<v2) best_opp = v2;
+    // }
+    // return best_me-best_opp;   
+
+//叶子评估前再往下搜索qdepth层，看看有没有必胜方案
+int se_leaf_eval_q(char b[CHESSLEN][CHESSLEN],char me,int qdepth){
+    char opp = (me=='B')?'W':'B';
+    int moves[225][3];
+    int n = possible_position(b,moves,2,me);
+    int t,my_five = 0,opp_five = 0;
+    int fx = -1,fy = -1;
+
+    if (n<=0) return 0;
+
+    for (t=0;t<n;t++){
+        int x = moves[t][0];
+        int y = moves[t][1];
+
+        b[x][y] = me;
+        int my_win = win_at(b,x,y,me);
+        b[x][y]= 'o';
+        if (my_win){
+            if (!(me=='B'&&forbid_chess(b,x,y,0))){
+                my_five++;
+            }
+        }
+        b[x][y] = opp;
+        int oppwin = win_at(b,x,y,opp);
+        b[x][y] = 'o';
+        if (oppwin){
+            if (!(opp=='B' && forbid_chess(b,x,y,0))){
+                opp_five++;
+                fx = x; fy = y;
+                if (opp_five >= 2) break;
+            }
+        }
+    }
+    if (my_five>0) return SE_WIN;
+    if (opp_five>=2) return -SE_WIN;
+
+    if (opp_five == 1){
+        if (me=='B' && forbid_chess(b,fx,fy,0)) return -SE_WIN; //堵点是禁手，没法堵
+
+        //无论还剩几层，先把这步必须堵的下出来
+        b[fx][fy] = me;
+        if (win_at(b,fx,fy,me)){
+            b[fx][fy] = 'o';
+            return SE_WIN;  //堵的同时自己成五
+        }
+
+        //层数用完时不再递归强制五链，直接静态评估堵完后的局面；否则继续递归检查后续强制五
+        int val;
+        if (qdepth <= 0) val = -se_leaf_eval(b,opp);
+        else val = -se_leaf_eval_q(b,opp,qdepth-1);
+
+        b[fx][fy] = 'o';
+        return val;
+    }
+}
 
 //depth 还要搜几层 
 //alpha:我已经能保证的分数（下界）
@@ -731,7 +1115,7 @@ int se_negamax(char b[CHESSLEN][CHESSLEN],int depth,int alpha,int beta,char colo
     }
 
     //到叶子的底部就返回评估值
-    if(depth == 0) return se_leaf_eval(b,color);
+    if(depth == 0) return se_leaf_eval_q(b,color,2);
 
     char opp = (color=='B')?'W':'B';
     int moves[225][3];
@@ -757,8 +1141,12 @@ int se_negamax(char b[CHESSLEN][CHESSLEN],int depth,int alpha,int beta,char colo
     }
 
     //禁手判断对前三层进行
-    int from_root = se_root_depth - depth; //离根节点的距离
-    int checks = (from_root<=2)?limit:2;
+    // int from_root = se_root_depth - depth; //离根节点的距离
+    // int checks = (from_root<=2)?limit:2;
+    // int checked = 0;
+    
+    //黑棋的每个候选都检查禁手
+    int checks = limit;
     int checked = 0;
 
     int best = -SE_INF;
@@ -869,7 +1257,155 @@ int points_color(char board[CHESSLEN][CHESSLEN],char color){
     }
     return score;
 }
-//可以加上VCF使用，针对薄弱点
+
+#define VCF_MAX_DEPTH 12
+#define VCF_NODE_BUDGET 200000L
+#define VCF_TIME_LIMIT 0.6
+static long vcf_nodes =0;
+static int vcf_stop = 0;
+static clock_t vcf_deadline;
+
+//可以加上VCF使用，针对薄弱点 类似于这个判断双四的代码
+int find_five_points(char b[CHESSLEN][CHESSLEN],int x,int y,char color,int fp[][2]){
+    int nf =0,d,start,step;
+    for (d=0;d<4;d++){
+        for (start=-4;start<=0;start++){
+            int nb = 0,no = 0,eo = 0,bad =0;
+            for (step=0;step<5;step++){
+                int nx = x+(step+start)*dx[d];
+                int ny = y+(step+start)*dy[d];
+                if (!inside(nx,ny)){
+                    bad = 1;
+                    break;
+                }
+                if (b[nx][ny]==color) nb++;
+                else if(b[nx][ny]=='o') {
+                    no++;
+                    eo=start+step;
+                }
+                else {
+                    bad =1;
+                    break;
+                }
+            }
+            if (bad==1||nb!=4||no!=1) continue;
+            int fx = x+eo*dx[d];
+            int fy = y+eo*dy[d];
+            int k,repeat=0;
+            for (k = 0;k<nf;k++){
+                if (fp[k][0]==fx&&fp[k][1]==fy) repeat =1;
+            }
+            if (repeat==1||nf>=8) continue; //这里连子可能是不会超过8个的
+            if (color =='B'&&forbid_chess(b,fx,fy,0)) continue;
+
+            fp[nf][0] = fx;
+            fp[nf][1] = fy;
+            nf++;
+        }
+    }
+    return nf;
+}
+
+//看对手有没有一步获胜的方法
+int vcf_win_now(char b[CHESSLEN][CHESSLEN],char color){
+    int moves[225][3];
+    int n = possible_position(b,moves,2,color);
+    if (n<=0) return 0;
+    for (int k =0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        b[x][y] = color;
+        int win = win_at(b,x,y,color);
+        b[x][y] = 'o';
+        if (!win) continue;
+        if (color == 'B'&&forbid_chess(b,x,y,0)) continue;
+        return 1; //可以直接成五
+    }
+    return 0;//无法直接成五
+}
+
+//vcf函数
+int vcf(char b[CHESSLEN][CHESSLEN],char color,int depth,int *px,int *py){
+    if (depth<=0||vcf_stop) return 0;
+    if (++vcf_nodes>VCF_NODE_BUDGET) {vcf_stop = 1;return 0;}
+    if ((vcf_nodes%256==0)&&(clock()>vcf_deadline)) {vcf_stop = 1;return 0;}
+
+    char opp = (color=='B')?'W':'B';
+    int moves[225][3];
+    int n = possible_position(b,moves,2,color);
+    if (n<=0) return 0;
+
+    int k;
+    //一步获胜
+    for (k = 0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        if (color == 'B'&&forbid_chess(b,x,y,0)) continue;
+        b[x][y] = color;
+        int win= win_at(b,x,y,color);
+        b[x][y] = 'o';
+        if (win){
+            *px = x;
+            *py = y;
+            return 1;
+        }
+    }
+
+    //枚举所有的成四
+    for (k = 0;k<n;k++){
+        int x = moves[k][0];
+        int y = moves[k][1];
+        if (color == 'B'&&forbid_chess(b,x,y,0)) continue;
+
+        b[x][y] = color;
+        int fp[8][2];
+        int nf = find_five_points(b,x,y,color,fp);
+
+        if (nf==0) {
+            b[x][y] = 'o';
+            continue;
+        }
+
+        if (vcf_win_now(b,opp)){
+            b[x][y] = 'o';
+            continue;//这个没有棋子能够拦住对方即将成五的情况
+        }
+        //双冲四，必胜
+        if (nf>=2){
+            b[x][y] =  'o';
+            *px = x;
+            *py = y;
+            return 1;
+        }
+
+        //只有一个成五点，对手必堵
+        {//剩下的这个点是对手是黑方同时我的刚好需要下在对手的禁手点
+            int bx = fp[0][0];
+            int by = fp[0][1];
+            if (opp=='B'&&forbid_chess(b,bx,by,0)){
+                b[x][y] = 'o';
+                *px = x;
+                *py = y;
+                return 1;
+            }
+            b[bx][by] =opp;
+            int ok =0;
+            //对手没有获胜，我们进入后续递归，但这里只返回第一层
+            if (!win_at(b,bx,by,opp)){
+                ok = vcf(b,color,depth-1,px,py);
+            }
+            b[bx][by] = 'o';
+            b[x][y] = 'o';
+            if (ok==1){
+                *px = x;
+                *py = y;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 //ai下棋——输出一个结果表示是否有棋子可下，然后int* px,int*py都是使用指针进行传值（下棋的位置）
 //depth 表示禁手程度
 int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
@@ -879,6 +1415,8 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
     char opposite; //对手的棋子颜色
     if (color=='B') opposite='W';
     else opposite = 'B';
+
+    clock_t move_start = clock();
 
     forbid_calls = 0;//统计一次下棋决定的禁手判断
     budget_hit = 0;
@@ -917,10 +1455,33 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
         return 1;
     }
 
-    //没有胜负，使用negamax,depth权重无
+    //没有胜负，使用negamax，这里加上VCF判断
+
+    {
+        int vx = -1,vy = -1;
+        vcf_nodes =0;//归零重置
+        vcf_stop = 0;
+        forbid_calls = 0;
+        budget_hit = 0;
+        vcf_deadline = move_start +(clock_t)(VCF_TIME_LIMIT*CLOCKS_PER_SEC);
+
+        int got = vcf(chessboard,color,VCF_MAX_DEPTH,&vx,&vy);
+        
+        //如果VCF禁手打满可能是误判，因此只是使用没有打满的情况
+        if( got && !budget_hit){
+            *px = vx;
+            *py = vy;
+            return 1;//找到了VCF
+        }
+
+        //给后面的代码一个禁手判读的更新
+        budget_hit = 0;
+        forbid_calls = 0;
+
+    }
     int quick[225],t;
     for(t=0;t<n;t++){
-        quick[t] = 10*se_order_score(chessboard,moves[t][0],moves[t][1],color,opposite)+9*se_order_score(chessboard,moves[t][0],moves[t][1],opposite,color);
+        quick[t] = 10*point_score(chessboard,moves[t][0],moves[t][1],color)+9*point_score(chessboard,moves[t][0],moves[t][1],opposite);
     
     }
     
@@ -934,7 +1495,7 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
         }
     }
 
-    se_deadline = clock() + (clock_t)(3.0*CLOCKS_PER_SEC);  //三秒
+    se_deadline = move_start + (clock_t)(3.0*CLOCKS_PER_SEC);  //三秒
     int bx2 = -1,by2 = -1;
     for (int depth=2; depth<=8; depth+=2){
         se_root_depth = depth;
@@ -964,13 +1525,59 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
             bx2 = cx;
             by2 = cy;
         }
-    if (bx2<0){
-        bx2 = moves[0][0];
-        by2 = moves[0][1]; 
+    if (bx<0){
+        //针对黑棋做禁手判断，保证一定合法
+        if (color == 'B'){
+            int found =0;
+            for (t=0;t<n;t++){
+                int x = moves[t][0];
+                int y = moves[t][1];
+                forbid_calls = 0;
+                budget_hit = 0;
+                if (forbid_chess(chessboard,x,y,0)||budget_hit) continue;
+                bx2 = x;
+                by2 = y;
+                found = 1;
+                break;
+            }
+            if (!found) return 0; //没有可以下的点了
+        }
+        //白棋无限制
+        else {
+            bx2 = moves[0][0];
+            by2 = moves[0][1];
+        }
+    }
+    //搜索了至少一层，有值，但是还是要检验是否为禁手
+    else if(color =='B'){
+        forbid_calls =0;
+        budget_hit =0;
+        if (forbid_chess(chessboard,bx2,by2,0)||budget_hit) {
+            int found = 0;
+            for (t= 0;t<n;t++){
+                int x = moves[t][0];
+                int y = moves[t][1];
+                forbid_calls = 0;
+                budget_hit = 0;
+                if (forbid_chess(chessboard,x,y,0)||budget_hit) continue;
+                bx2 = x;
+                by2 = y;
+                found = 1;
+                break;
+            }
+            if (!found) return 0;
+        }
     }
     *px = bx2;
     *py = by2;
     return 1;
+    // if (bx2<0){
+    //     bx2 = moves[0][0];
+    //     by2 = moves[0][1]; 
+    // }
+    // *px = bx2;
+    // *py = by2;
+    // return 1;
 }
 
 int ai_chess_old(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int depth){
