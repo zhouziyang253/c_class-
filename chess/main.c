@@ -1761,7 +1761,8 @@ void replay_game(int count){
         if(step==count){
             if(Win(board,'B')) printf("Result: B has won!\n");
             else if (Win(board,'W')) printf("Result: W has won!\n");
-            else printf("Result: ent of the game.\n");
+            else if (count==CHESSLEN*CHESSLEN) printf("Result: W has won (board full)!\n");
+            else printf("Result: end of the game.\n");
         }
 
         printf("\n[n]ext [b]ack [m]ark [q]uit:");
@@ -2002,8 +2003,13 @@ int main(void){
         chesshistory[count][2]=color;
         count++;
         if (Win(chessboard,color)){
-        printf("%c you win!",color);
-        break;}
+            printf("%c you win!",color);
+            break;
+        }
+        if (count==CHESSLEN*CHESSLEN){
+            printf("The chess table is full, White chess win.\n");
+            break;
+        }
         // printf("Do you want to play for another time:y/n \n");
         // scanf(" %c",&state);
         if (color == 'W')
