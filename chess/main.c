@@ -1525,7 +1525,7 @@ int ai_chess(char chessboard[CHESSLEN][CHESSLEN],char color,int* px,int* py,int 
             bx2 = cx;
             by2 = cy;
         }
-    if (bx<0){
+    if (bx2<0){
         //针对黑棋做禁手判断，保证一定合法
         if (color == 'B'){
             int found =0;

@@ -1,0 +1,672 @@
+\documentclass[UTF8,a4paper,12pt]{ctexart}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{graphicx}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  urlcolor=blue
+}
+
+\newcommand{\legendbox}[2]{\textcolor{#1}{\rule{0.95em}{0.95em}}\,#2}
+
+\newcommand{\shot}[1]{%
+  \begin{center}
+    \fbox{\parbox[c][3.6cm][c]{0.75\textwidth}{\centering
+      \textcolor{gray}{截图占位：请替换为实际运行截图}\\[0.4em] #1}}
+  \end{center}
+}
+
+\title{\textbf{五子棋游戏C程序设计与实现}}
+\author{姓名：周子扬{\hspace{6em}} \quad 学号：2025K8009937002{\hspace{6em}}}
+\date{2026年12月}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+\newpage
+
+\tableofcontents
+\newpage
+
+% ======================================================================
+\section{需求分析}
+
+本项目使用 C 语言实现一个控制台五子棋对弈程序，支持人人对战、人机对战、黑棋禁手判断、悔棋、棋谱保存与复盘。程序采用 15$\times$15 棋盘，行、列坐标范围均为 $0\sim14$，棋子以黑色 \texttt{B}、白色 \texttt{W} 表示，空位以 \texttt{o} 表示。
+
+\subsection{游戏基本设定}
+
+\begin{itemize}[leftmargin=2em]
+  \item 棋盘大小为 $15\times15$，共 225 个交叉点；坐标输入格式为“行坐标 列坐标”。
+  \item 黑棋先手，黑白双方交替落子。
+  \item 任意一方在横、竖、两条斜线四个方向之一形成连续五子即获胜。
+  \item 黑棋存在禁手规则：长连（连续六子及以上）、双四、三三均判为禁手，不能落子；恰好五连属于合法获胜。
+  \item 若棋盘下满 225 子仍无人五连，按本程序及竞赛规则判定白棋获胜。
+  \item 每步落子时间不得超过 3 秒；程序中人机模式下 AI 的单步思考时间由总时限控制为 3 秒（其中 VCF 预搜索最多占 0.6 秒）。
+\end{itemize}
+
+\subsection{功能需求}
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{控制台界面与输入保护}\\
+  程序启动后绘制空棋盘并显示行、列编号。支持三个主模式：人人对战、人机对战、复盘。所有输入均做合法性检查：非数字、越界、重复落子、禁手落子、EOF 等情况都会给出提示或安全退出。
+  \item \textbf{人人对战}\\
+  双方轮流在控制台输入坐标落子，程序在每步落子后判断胜负、黑棋禁手和满盘条件。
+  \item \textbf{人机对战}\\
+  玩家可选择执黑或执白，由 AI 自动完成另一方落子。AI 输出思考后的落点，并将每步决策时间控制在 3 秒以内。
+  \item \textbf{悔棋}\\
+  玩家在输入坐标时输入 \texttt{-1 -1} 可请求悔棋。人人模式下每次撤销最近 1 步；人机模式下每次撤销最近 2 步（AI 与玩家各一步），并恢复对应行棋方。没有足够历史时提示无法悔棋；悔棋可重复使用。
+  \item \textbf{棋谱保存与加载}\\
+  对局结束后可输入 \texttt{y} 保存本局，输入文件名后按每行“行 列 颜色”的格式保存到文本文件；若文件已存在会询问是否覆盖。复盘时加载文件会校验坐标范围、落子是否重复、黑白是否交替等，损坏的文件给出提示。
+  \item \textbf{复盘与标记笔记}\\
+  复盘模式支持逐步前进、后退、为某一步写入笔记、退出。到达终局时显示胜方或满盘白胜结果；笔记保存到同名 \texttt{.note} 文件中，下次复盘可恢复显示。
+  \item \textbf{胜负与禁手提示}\\
+  玩家输入黑棋禁手点时程序拒绝落子并提示重新输入；终局时输出胜方；满盘时输出棋盘已满、白棋获胜。
+\end{enumerate}
+
+\subsection{非功能需求}
+
+\begin{itemize}[leftmargin=2em]
+  \item 正确性：胜负判断、禁手判断、悔棋、存读盘与复盘结果应与规则一致。
+  \item 性能：AI 单步思考时间不超过 3 秒，在此约束下通过 alpha-beta 剪枝、候选排序和迭代加深获得尽可能强的棋力。
+  \item 可维护性：按功能将代码拆分为棋盘、禁手、评估、VCF、搜索、复盘、主控等模块，并通过公共头文件统一声明。
+\end{itemize}
+
+% ======================================================================
+\section{设计}
+
+\subsection{程序总体结构与模块划分}
+
+程序由 9 个源文件和 1 个公共头文件组成，采用“全局变量集中在 \texttt{global.c}、其余文件放函数实现”的组织方式：
+
+\begin{table}[htbp]
+\centering\small
+\caption{源文件模块划分}
+\begin{tabular}{p{0.22\textwidth}p{0.64\textwidth}}
+\toprule
+文件 & 主要职责 \\
+\midrule
+\texttt{chess.h} & 常量与宏定义、全局变量 \texttt{extern} 声明、跨文件函数原型声明 \\
+\texttt{global.c} & 所有全局变量的唯一定义，包括方向数组、缓存、棋谱、搜索状态、VCF 状态等 \\
+\texttt{board.c} & 棋盘基础操作与胜负判断（绘制、清空、落子、四方向五连扫描、单点五连判断） \\
+\texttt{cache.c} & 禁手判断结果缓存，减少重复调用 \texttt{forbid\_chess} 的开销 \\
+\texttt{forbid.c} & 黑棋禁手判断：连子计数、四的统计、活三统计、禁手综合判断 \\
+\texttt{eval.c} & 候选点生成、基础子数评分、棋型识别与评分、叶子静态评估、叶子强制五评估 \\
+\texttt{vcf.c} & 连续冲四算杀（VCF）：成五点查找、对手一步胜检查、VCF 递归搜索 \\
+\texttt{ai.c} & negamax 搜索、alpha-beta 剪枝、迭代加深以及单步决策入口 \texttt{ai\_chess} \\
+\texttt{review.c} & 笔记读写、棋谱保存/加载及复盘流程 \\
+\texttt{main.c} & 程序入口、模式选择、对战主循环、输入保护与终局处理 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{关键全局变量}
+
+全局变量集中在 \texttt{global.c} 中定义，其他文件通过 \texttt{chess.h} 中的 \texttt{extern} 声明访问。
+
+\begin{table}[htbp]
+\centering\small
+\caption{关键全局变量说明}
+\begin{tabular}{p{0.27\textwidth}p{0.57\textwidth}}
+\toprule
+变量 & 功能与使用位置 \\
+\midrule
+\texttt{dx[4]}, \texttt{dy[4]} & 四个方向的单位步长，分别表示横向、竖向和两条斜线；被棋盘、禁手、评估、VCF 等函数广泛使用 \\
+\texttt{chesshistory[225][3]} & 记录每一步的 x 坐标、y 坐标和颜色；供悔棋、保存棋谱和复盘使用 \\
+\texttt{notes[225][64]} & 复盘时每一步的笔记文本；由笔记读写与复盘函数使用 \\
+\texttt{color} & 全局当前行棋方颜色；主循环与复盘加载使用 \\
+\texttt{i, j, s, t, r, l} & 绘制、扫描胜负时的循环与方向标记临时变量 \\
+\texttt{cache\_used}, \texttt{cache\_x}, \texttt{cache\_y}, \texttt{cache\_val}, \texttt{cache\_board} & 禁手缓存页：标记是否使用、落点坐标、判断结果和被判断棋盘哈希内容，供缓存查找与写入使用 \\
+\texttt{cache\_next} & 循环缓存下一写入页下标 \\
+\texttt{budget\_hit}, \texttt{cached\_hit}, \texttt{forbid\_calls} & 禁手预算是否打满、缓存命中次数、实际禁手判断次数；用于控制预算与调试统计 \\
+\texttt{se\_root\_depth}, \texttt{se\_nodes}, \texttt{time\_stop}, \texttt{se\_deadline} & 搜索当前深度、搜索节点数、超时停止标志和搜索截止时间 \\
+\texttt{vcf\_nodes}, \texttt{vcf\_stop}, \texttt{vcf\_deadline} & VCF 已访问节点数、提前停止标志和 VCF 截止时间 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+悔棋、保存棋谱与复盘共用全局历史记录 \texttt{chesshistory[225][3]}：每一步落子后把行坐标、列坐标和颜色依次记录到当前步数位置并令 \texttt{count} 加一。玩家输入 \texttt{-1 -1} 请求悔棋时，人机模式把 \texttt{count} 回退 2 步（撤销 AI 与玩家各一步），人人模式回退 1 步；对每个被撤销的条目把对应棋盘位置恢复为空点 \texttt{o}，再按模式恢复行棋方，随后重新绘制棋盘。复盘时从空棋盘开始，依次重放前 \texttt{step} 条历史记录即可重建任意一步的棋盘；保存棋谱时则按顺序写出全部历史条目。该设计使悔棋、存盘、加载和复盘共享同一份历史数据，逻辑一致且便于校验。
+
+\subsection{关键函数定义与调用关系概述}
+
+各模块关键函数的详细功能、调用关系与算法描述统一放在文末附录 \ref{app:functions} 中，与函数调用关系图和程序整体调用流程图一起对照查看；下面先说明算法方案的演进和 AI 算法设计。
+
+\subsection{算法方案的演进}
+
+程序中的 AI 并非一次写成，而是按如下思路逐步演进：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{基本贪心阶段}：最初采用课堂上给出的基本贪心思路，对每个候选点只按己方单边角度选择一个当前看起来最好的位置。实现简单，但只看自己、不看对手，容易在对手形成活三、冲四或双重威胁时反应迟钝。
+  \item \textbf{双方加权阶段}：改为对同一个候选点同时计算“我方落点分”和“对手若占此点的分”，并按我方 10、对方 9 的权重综合排序。这样既能选择自己的进攻点，也会优先考虑对手威胁大的防守点。
+  \item \textbf{negamax 搜索阶段}：一步贪心无法预判后续交换，因此引入 negamax 递归、alpha-beta 剪枝和迭代加深，通过搜索多层对抗后的叶子评分来选择落点，使 AI 从“只看当前一步”升级为“看若干步后的局面”。
+  \item \textbf{战术与评估增强阶段}：在 negamax 框架上继续加入 VCF 连续冲四算杀、叶子强制五处理、\texttt{point\_score + 2*shape\_points} 棋型评估、活二/眠二奖励、禁手判断缓存与预算控制等，逐步提高搜索效率与棋力。
+\end{enumerate}
+
+\subsection{AI 算法设计}
+
+\subsubsection{搜索框架}
+
+AI 的核心是带 alpha-beta 剪枝的 negamax 搜索，并结合迭代加深：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \texttt{ai\_chess} 先在根节点处理立即能赢、必须堵对手五连的情况；若存在则直接返回。
+  \item 接着尝试 VCF 连续冲四搜索，若在预算内找到强制胜则直接返回 VCF 第一步。
+  \item 否则对全部候选按“我方 \texttt{point\_score} $\times10$ + 对手 \texttt{point\_score} $\times9$”排序，只取前 \texttt{SE\_ROOT\_MOVES}=10 个进入根层搜索。
+  \item 迭代加深：深度依次为 2、4、6、8，每层完整搜索完后保存最佳落点；若中途超时（\texttt{time\_stop}），丢弃未完成层的结果。总时限从本步开始记，共 3 秒。
+  \item 根搜索调用 \texttt{se\_negamax} 时参数为负的 beta 与 alpha，利用“我的收益等于对手收益的相反数”统一为取最大值；每个节点内部只展开排序后的前 \texttt{SE\_MAX\_MOVE}=7 个候选，黑棋每个候选都先检查禁手。
+  \item 搜索每 256 个节点检查一次截止时间 \texttt{se\_deadline}，超时设置 \texttt{time\_stop} 并沿递归返回。
+  \item 若所有层都未选出合法点，则按兜底逻辑为黑棋寻找第一个非禁手候选、白棋取第一个候选，并在返回前对黑棋落点再做一次最终禁手确认。
+\end{enumerate}
+
+在胜负判断实现上，程序保留了两套函数：\texttt{Win} 对全盘四个方向做完整扫描；\texttt{win\_at} 只检查某个已知落点在四个方向上是否能形成五连及以上。搜索、VCF、叶子评估等热点路径全部使用 \texttt{win\_at}，因为落点已知且调用次数巨大，局部检查能显著节省时间。根节点试落子、终局判断和复盘结果仍使用 \texttt{Win}，因为这些位置调用次数少且使用全盘扫描接口更直接。理论上在已知刚落下棋子的地方也可以用 \texttt{win\_at} 替代 \texttt{Win}，但终局/复盘在没有方便传递落点坐标或需要扫描全盘局面时保留 \texttt{Win} 更清晰；目前这种“热点用 win\_at、全局结果判断用 Win”的混合方式不影响正确性，属于兼顾性能与可读性的选择。
+
+\subsubsection{静态评估函数}
+
+叶子静态评估使用两种信息的加权组合：\texttt{point\_score} 与 \texttt{shape\_points}。
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{基础子数分 \texttt{point\_score}}：假设在候选点落子，统计四个方向上所有包含该点的 5 格窗口中己方棋子数量，窗口内出现对方棋子或越界则丢弃；按窗口中己方子数 5、4、3、2、1 分别给 100000、10000、1000、100、10 分后累加。
+  \item \textbf{棋型分 \texttt{shape\_points}}：分别统计该点形成的四、活四、直活三、跳活三、眠三、活二、眠二，按从强到弱优先级取最高档奖励：活四 1000000；双四 500000；四三 300000；双三 200000；冲四 50000；活三/跳活三 10000+2000$\times$跳三数；眠三 1000+200$\times$眠三数。随后再把活二、眠二数量累加：每活二 500 分、每眠二 50 分。棋型统计通过偏移集合去重，并排除黑棋长连假四/假活四，避免重复计分。
+  \item \textbf{叶子评分}：对候选粗排后的前 24 个点，分别计算我方与对方视角的评分 $v = p + 2s$，其中 $p$ 为 \texttt{point\_score}，$s$ 为 \texttt{shape\_points}；分别取双方最大值后返回“我方最佳 $-$ 对方最佳”。若一方为黑棋且棋型分达到 100000 以上，会调用 \texttt{forbid\_chess} 排除禁手假威胁。
+\end{itemize}
+
+\subsubsection{叶子强制五处理与 VCF}
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{强制五叶子评估 \texttt{se\_leaf\_eval\_q}}：在深度为 0 时，先遍历全部候选点用 \texttt{win\_at} 检查当前方是否能一步成五、对手是否有一步成五点。当前方能成五直接返回胜分；对手有两个成五点返回负胜分；对手恰有一个成五点则模拟当前方堵住该点，若堵点本身是黑棋禁手则判负，否则递归减少 \texttt{qdepth}（初始为 2）继续检查强制五链；层数用完时不再直接判负，而是先模拟堵一步再做静态评估。若双方都没有强制五，则转入 \texttt{se\_leaf\_eval}。
+  \item \textbf{VCF 连续冲四}：\texttt{ai\_chess} 中给 VCF 单独设置 0.6 秒截止时间、最多 12 层递归和节点预算。\texttt{vcf} 先检查自己能否一步成五；再枚举所有能形成四的落点，用 \texttt{find\_five\_points} 找出成五点：若对手当前能一步成五则跳过；若自己有两个成五点则直接胜；若只有一个成五点则对手必须堵，若对手是黑棋而堵点是禁手则自己直接胜，否则模拟对手堵住并检查对手是否成五，再递归继续。递归成功时层层把 \texttt{*px,*py} 覆盖为当前层的第一步，保证返回的是整条强制路线的第一步。VCF 期间若禁手预算打满则不采用其结果。
+\end{itemize}
+
+\subsubsection{参数与权重实验}
+
+关键评分参数通过多个版本的实战对弈进行了对比调参。每组实验采用 3 个固定开局，每个开局双方交换黑白各下一局，共 6 局；每步限时 3 秒，除待测试的评分参数外其余搜索、VCF 与禁手逻辑完全相同。由于对局具有先手优势和时限波动，下面结果作为调参趋势参考，而非严格统计定论。
+
+\begin{table}[htbp]
+\centering\small
+\caption{关键参数对比实验}
+\begin{tabular}{p{0.18\textwidth}p{0.28\textwidth}p{0.18\textwidth}p{0.22\textwidth}}
+\toprule
+实验项 & 对比方案 & 相对基准结果 & 采用方案 \\
+\midrule
+基础分与棋型分比例 & 只用 \texttt{point\_score}、只用 \texttt{shape\_points}、\texttt{shape/10}、\texttt{shape/2}、\texttt{shape*5} & 均为 3:3 & 不采用 \\
+ & \texttt{point\_score + 2*shape\_points} & 5:1 & 采用 1:2 比例 \\
+\midrule
+活二/眠二奖励 & 仅在无三/四时补二、累加权重 200/20 & 均为 3:3 & 不采用 \\
+ & 累加 $500\times$活二数 $+50\times$眠二数 & 5:1 & 采用该累加方式 \\
+\midrule
+跳活三与直活三 & 直活三加成更高（$+2000\times$直三数） & 1:5 & 明显变差，不采用 \\
+ & 两者同分或继续提高跳三加成 & 均为 3:3 & 保持原方案 $10000+2000\times$跳三数 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+实验结果表明：只用基础分或只用棋型分的版本都没有稳定优势；把棋型分权重提高到基础分的 2 倍后，在测试的两个开局中执黑、执白均获胜，因此最终采用 $p+2s$ 的合成评估。活二/眠二的“累加”方式优于仅在没有任何三/四时才考虑二的方式；此外，把直活三的奖励调得高于跳活三会使版本明显变弱，说明保留原有的跳活三额外奖励更合适。上述实验也说明 AI 棋力不仅取决于搜索深度，还与叶子评估权重和战术延伸方式密切相关。
+
+\subsubsection{AI 总体决策流程}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners,align=center,minimum width=3.2cm,minimum height=0.8cm,font=\small},
+  arr/.style={-{Latex[length=2mm]},thick}
+]
+  \node[box] (start) {输入当前棋盘与颜色};
+  \node[box,below=0.5cm of start] (win) {一步成五 / 堵对手五\\（\texttt{Win}）};
+  \node[box,below=0.5cm of win] (vcf) {VCF 连续冲四\\（\texttt{vcf}）};
+  \node[box,below=0.5cm of vcf] (sort) {根候选 \texttt{point\_score} 排序\\取前 10};
+  \node[box,below=0.5cm of sort] (deep) {迭代加深 depth 2/4/6/8\\\texttt{se\_negamax} + 剪枝};
+  \node[box,below=0.5cm of deep] (leaf) {\texttt{se\_leaf\_eval\_q}\\\texttt{se\_leaf\_eval}};
+  \node[box,below=0.5cm of leaf] (end) {兜底与黑棋最终禁手确认\\输出落点};
+  \draw[arr] (start) -- (win);
+  \draw[arr] (win) -- (vcf);
+  \draw[arr] (vcf) -- (sort);
+  \draw[arr] (sort) -- (deep);
+  \draw[arr] (deep) -- (leaf);
+  \draw[arr] (leaf) -- (end);
+\end{tikzpicture}
+\caption{AI 单步决策流程}
+\end{figure}
+
+% ======================================================================
+\section{遇到的问题及解决方案}
+
+\begin{enumerate}[leftmargin=2em,left=2em]
+
+\item \textbf{输入保护缺失导致错误输入残留或 EOF 死循环}\\
+\textbf{问题表现：}早期版本直接读取菜单、坐标和文件名，没有检查输入函数的返回值，也没有清理输入缓冲区。当输入字母、符号或一次输入多余字符时，读取失败后错误字符仍残留在输入流中，下一次读取会反复读到同一批字符，出现重复报错、进入错误分支甚至循环无法继续；在终端按 Ctrl+D 产生 EOF 时也可能无法正常退出。\\
+\textbf{解决方法：}统一检查每次 \texttt{scanf} 的返回值：成功读取的个数不符合要求时打印提示并要求重新输入；随后用 \texttt{getchar} 循环读取并丢弃当前行剩余字符直到遇到换行符或 EOF。若读到 EOF，则打印输入已关闭并安全退出程序。在此基础上还补充了坐标越界、位置已有棋子、黑棋禁手、悔棋历史不足等合法性检查。该方式适合控制台交互输入，能避免非法字符残留到下一轮读取。
+
+\item \textbf{单边贪心难以兼顾攻防}\\
+\textbf{问题表现：}最初采用老师给出的基本贪心思路，只从己方单边角度给落点打分，容易只顾自己进攻而忽略对手的活三、冲四等威胁，棋力有限。\\
+\textbf{解决方法：}先把落点评分改为同时考虑我方和对方：对每个候选计算我方得分和对手若占据该点的得分，以 10:9 的权重综合排序；随后进一步引入 negamax 递归、alpha-beta 剪枝和迭代加深，从一步贪心升级为多层对抗搜索，再叠加 VCF、强制五与棋型评估。改进后 AI 能主动防守关键点并在多层交换后选择更优落点。
+
+\item \textbf{禁手判断重复计算开销较大}\\
+\textbf{问题表现：}禁手判断函数 \texttt{forbid\_chess} 需要统计四个方向连子数、活三数和四数，在根节点、搜索内部和 VCF 中会被多次调用；相同棋盘和落点可能被反复判断，纯重复计算浪费大量时间。\\
+\textbf{解决方法：}增加 256 页循环缓存：用 \texttt{cache\_find} 按棋盘内容、落点坐标查找已有结果，命中时直接返回并统计缓存命中；未命中才执行完整判断并用 \texttt{cache\_put} 写入缓存。同时设置 \texttt{FORBID\_BUDGET} 与 \texttt{budget\_hit} 限制极端情况下的判断次数，避免预算无限消耗；且只有未超预算的完整结果才写入缓存，保证缓存结果正确。
+
+\item \textbf{全盘胜负扫描在搜索中调用过于频繁}\\
+\textbf{问题表现：}早期版本的 \texttt{Win} 每次都扫描整个棋盘四个方向，搜索、叶子评估和 VCF 中大量调用时开销较大，限制了 3 秒内的搜索节点数。\\
+\textbf{解决方法：}新增 \texttt{win\_at}，只检查刚落下棋子的位置沿四个方向是否形成五连及以上，用于搜索、叶子评估和 VCF 等热点路径；根节点试落子、终局显示和复盘仍保留全盘扫描的 \texttt{Win}。理论上已知落点的场合也可以统一用 \texttt{win\_at} 完全替换，但终局/复盘全盘判断保留 \texttt{Win} 更直观，且根节点和终局调用次数少，对总耗时影响有限，因此当前采用两套函数并存的方案。
+
+\item \textbf{根节点候选排序不准，出现漏堵关键点的情况}\\
+\textbf{问题表现：}早期版本用较便宜的 \texttt{se\_order\_score} 给根节点候选排序，某些关键防守点因周围棋子数量不占优被挤出前 10，AI 看不到该点，出现明显漏防。\\
+\textbf{解决方法：}根节点改用更准确的 \texttt{point\_score} 进行排序，权重按“我方 10 分 + 对手 9 分”合成，保证关键攻防点进入前 10 个根候选；叶子节点仍保留较便宜粗排控制耗时。修改后关键堵点能被正确纳入搜索。
+
+\item \textbf{叶子评估中禁手判断过多导致搜索极慢}\\
+\textbf{问题表现：}叶子评估 \texttt{se\_leaf\_eval\_q} 原先对每个候选点先调用 \texttt{forbid\_chess} 再判断是否成五，而 \texttt{forbid\_chess} 包含多方向连子统计、活三/四统计和缓存查找，叶子数量大时调用次数达到百万量级，严重挤压搜索时间。\\
+\textbf{解决方法：}调整为先用便宜的 \texttt{win\_at} 判断该落点是否真的成五，只有在成五时才对该黑棋点调用 \texttt{forbid\_chess} 排除长连。这样绝大多数候选点不再触发禁手判断，性能显著改善，同时语义保持不变。
+
+\item \textbf{搜索内部禁手检查分层导致深层出现“假合法”禁手点}\\
+\textbf{问题表现：}旧版 \texttt{se\_negamax} 按离根距离分层检查禁手，前 3 层检查全部候选，更深层只检查前 2 个候选；其余候选若为禁手会被当成合法走法参与搜索，导致深层评估高估禁手走法的价值。\\
+\textbf{解决方法：}改为黑棋每个展开候选都检查禁手（\texttt{checks = limit}）。实测增加的黑棋禁手检查耗时约占单步总时间 2\%～3\%，全查比分层多约 1\%，但在可接受范围内，换取了搜索内部禁手逻辑的正确性。
+
+\item \textbf{跳三被重复计为活二导致评估虚高}\\
+\textbf{问题表现：}在新增活二/眠二棋型奖励后，\texttt{shape\_count\_twos} 对某些跳活三局面会把其中相邻两颗黑子另外算成一个活二，同一棋型既拿活三分又额外拿活二分。\\
+\textbf{解决方法：}在 \texttt{shape\_count\_twos} 中对开放的左/右端点继续检查端点外侧隔一格的位置，如果那里还有己方棋子，说明这组二属于跳三的一部分，直接跳过不计数。修复后枚举测试中棋型重叠数为 0，有效活二、眠二仍可正确统计。
+
+\item \textbf{叶子强制五递归层数用尽时直接判负存在“漏洞”}\\
+\textbf{问题表现：}\texttt{se\_leaf\_eval\_q} 中当 \texttt{qdepth<=0} 且对手恰有一个成五点时必须堵，但旧实现直接返回负胜分，相当于把仍可合法堵住的局面判成必输。\\
+\textbf{解决方法：}先检查堵点是否黑棋禁手；若不是禁手，则无论层数是否用完都先模拟当前方堵住该点，若堵的同时自己成五则直接判胜；只有 \texttt{qdepth<=0} 时不再递归强制五链，而是用 \texttt{se\_leaf\_eval} 评估堵完后的局面，避免假漏洞。
+
+\item \textbf{满盘白胜与保存输入等边界情况处理不完整}\\
+\textbf{问题表现：}最初只在 AI 落子分支检查满盘 225 子，玩家落子分支与复盘结果未检查，导致棋盘下满后没有按规则判白胜；此外保存提示处 \texttt{scanf} 返回值未检查，输入异常时局部变量可能未初始化。\\
+\textbf{解决方法：}在玩家落子分支、AI 落子分支以及复盘终局显示中统一补充“先判断五连，再判断满盘则白胜”的逻辑；保存棋谱提示处为 \texttt{answer/filename/cover} 设置初值并检查 \texttt{scanf} 返回值，输入失败时取消保存。对全局输入循环保留越界、重复落子、禁手和 EOF 防护。
+
+\item \textbf{多文件拆分后的编译与链接问题}\\
+\textbf{问题表现：}拆分过程中出现头文件保护 \texttt{\#ifdef} 写反导致头文件内容整体失效、全局变量只写 \texttt{extern} 没有唯一 \texttt{.c} 定义导致链接未定义引用、\texttt{static} 变量跨文件不可见以及函数缺少原型产生隐式声明警告等。\\
+\textbf{解决方法：}统一在 \texttt{chess.h} 中放置宏、\texttt{extern} 变量声明和函数原型，所有全局变量集中定义在 \texttt{global.c}，跨文件使用的变量去掉 \texttt{static}；头文件使用 \texttt{\#ifndef} 保护，并补全所有跨模块函数声明。最终在 \texttt{chess\_play} 目录下使用 \texttt{gcc -O3 -flto -Wall -Wextra *.c -o main} 编译通过且无警告。
+
+\end{enumerate}
+
+% ======================================================================
+\section{用户使用说明}
+
+\subsection{编译与运行}
+
+在 Linux 环境下进入 \texttt{chess\_play} 源码目录，使用 GCC 编译所有源文件并生成可执行文件：
+
+\begin{center}
+\texttt{gcc -O3 -flto -Wall -Wextra *.c -o main}\\
+\texttt{./main}
+\end{center}
+
+程序启动后显示空棋盘和模式菜单：
+
+\begin{center}
+\texttt{1:human vs human} \quad \texttt{2:human vs ai} \quad \texttt{3:review}
+\end{center}
+
+\subsection{Windows 下编译与运行}
+
+本程序是标准 C 语言控制台程序，不依赖 Linux 专有系统调用，可在 Windows 上使用 MinGW-w64 的 GCC 编译运行。推荐以下方式：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{使用 MSYS2 / MinGW-w64 命令行（推荐）}\\
+  安装 MSYS2 后打开 “MSYS2 UCRT64” 终端，安装或确认已安装 GCC（命令 \texttt{gcc --version} 能看到版本号）。进入源码目录后执行：
+  \begin{center}
+  \texttt{cd /c/你的路径/chess\_play}\\
+  \texttt{gcc -O3 -flto main.c ai.c board.c cache.c eval.c forbid.c global.c review.c vcf.c -o main.exe}\\
+  \texttt{./main.exe}
+  \end{center}
+  如果不习惯 MSYS2 路径，也可以在 Windows 命令提示符或 PowerShell 中把 GCC 的 \texttt{bin} 目录加入 PATH 后，在 \texttt{chess\_play} 目录执行：
+  \begin{center}
+  \texttt{gcc -O3 -flto main.c ai.c board.c cache.c eval.c forbid.c global.c review.c vcf.c -o main.exe}\\
+  \texttt{main.exe} \quad（PowerShell 中使用 \texttt{.\\main.exe}）
+  \end{center}
+  注意要把 \texttt{global.c} 和所有模块的 \texttt{.c} 文件都写进编译命令；不要只编译 \texttt{main.c}。部分较旧的 MinGW 版本如果不支持 \texttt{-flto}，可以去掉 \texttt{-flto} 只保留 \texttt{-O2} 或 \texttt{-O3}。
+  \item \textbf{使用 Dev-C++、Code::Blocks 等 IDE}\\
+  新建一个包含全部源文件的 Console Project，把 \texttt{chess.h} 和所有 \texttt{.c} 文件加入项目，选择 MinGW-w64 GCC 编译器，设置优化选项 \texttt{-O2} 或 \texttt{-O3} 后编译运行即可。仅把 \texttt{main.c} 单独打开编译会报未定义引用错误，因为其他模块的函数和全局变量也在项目里。
+  \item \textbf{使用 WSL（Windows Subsystem for Linux）}\\
+  若电脑已安装 WSL，可在 Ubuntu 子系统里直接使用与 Linux 相同的命令编译运行，二进制运行方式与 Linux 完全一致。
+\end{enumerate}
+
+Windows 下使用时注意：
+\begin{itemize}[leftmargin=2em]
+  \item 程序界面输出均为英文，控制台不会因中文编码显示乱码。
+  \item 保存的棋谱和笔记文件位于运行程序时的当前目录（例如在 \texttt{chess\_play} 目录运行则保存在该目录）；复盘时输入相同文件名即可加载。
+  \item Linux 下 Ctrl+D 表示输入结束（EOF），Windows 控制台对应为 Ctrl+Z 后回车；程序已对 EOF 做保护，会提示并安全退出。
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{1.png}
+\caption{模式选择与空棋盘界面}
+\label{fig:mode}
+\end{figure}
+
+\subsection{人人对战}
+
+\textbf{功能描述：}两名玩家在同一控制台轮流输入坐标落子，程序判断胜负及黑棋禁手。\\
+\textbf{具体操作：}
+\begin{enumerate}[leftmargin=2em]
+  \item 在模式菜单输入 \texttt{1}；
+  \item 黑棋先手，按提示依次输入“行坐标 列坐标”，例如 \texttt{7 7}；
+  \item 输入非法格式、越界、已有棋子位置或黑棋禁手点时，程序提示重新输入；
+  \item 任一方形成五连或棋盘满 225 子时结束本局，并输出结果。
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}{0.47\textwidth}
+\centering
+\includegraphics[width=\textwidth]{2.png}\par\small 重复落子输入保护提示
+\end{minipage}
+\hfill
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{3.png}\par\small 黑棋禁手落子提示
+\end{minipage}
+\caption{落子输入保护与黑棋禁手提示界面}
+\label{fig:human}
+\end{figure}
+
+\subsection{人机对战}
+
+\textbf{功能描述：}玩家选择执黑或执白，与程序 AI 交替落子。AI 每步思考时间不超过 3 秒，并自动处理一步胜、堵五、VCF 与禁手。\\
+\textbf{具体操作：}
+\begin{enumerate}[leftmargin=2em]
+  \item 在模式菜单输入 \texttt{2}；
+  \item 按提示输入 \texttt{1} 选择执黑（玩家先手），或输入 \texttt{2} 选择执白（AI 先手）；
+  \item 轮到玩家时输入落子坐标，轮到 AI 时程序输出 \texttt{AI is thinking...} 和 AI 落点；
+  \item 玩家若输入 \texttt{-1 -1} 可悔棋，人机模式一次撤销最近两步（AI 与玩家各一步）；
+  \item 对局结束后按提示保存棋谱。
+\end{enumerate}
+
+\begin{center}
+\small 注：人机对战棋盘与操作界面与人人对战相同；进入 AI 回合时程序额外输出 \texttt{AI is thinking...} 与 \texttt{AI set the chess at(x,y)} 后继续绘制棋盘。
+\end{center}
+
+\subsection{悔棋功能}
+
+\textbf{功能描述：}玩家在输入坐标阶段输入 \texttt{-1 -1} 即可撤销最近落子；人人模式撤销 1 步，人机模式撤销 2 步并恢复行棋方。\\
+\textbf{具体操作：}在提示 \texttt{Please input the location} 时输入 \texttt{-1 -1}；若历史步数不足，程序提示无法悔棋；撤销成功后会重新打印棋盘并提示当前行棋方。
+
+\subsection{保存棋谱与复盘}
+
+\textbf{功能描述：}对局结束后可保存本局棋谱；复盘模式可加载已保存棋谱，逐步前进/后退、添加笔记并显示终局结果。\\
+\textbf{具体操作：}
+\begin{enumerate}[leftmargin=2em]
+  \item 对局结束出现 \texttt{do you want to save this game?(y/n):} 时输入 \texttt{y}，再输入文件名（例如 \texttt{game.txt}）；
+  \item 若文件已存在，程序询问是否覆盖；输入 \texttt{y} 覆盖，输入其他字符取消；
+  \item 在模式菜单输入 \texttt{3}，输入要复盘的棋谱文件名；
+  \item 复盘界面中按 \texttt{n} 查看下一步、\texttt{b} 查看上一步、\texttt{m} 为当前步添加笔记、\texttt{q} 退出复盘；笔记会保存到同名 \texttt{.note} 文件；
+  \item 到达最后一步时程序显示胜方；若棋盘下满且无五连则显示白棋获胜。
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{4.png}
+\caption{终局提示与保存棋谱界面（保存为 \texttt{test.txt}）}
+\label{fig:save}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{5.png}\par\small 复盘模式加载棋谱
+\end{minipage}
+\hfill
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{6.png}\par\small 复盘时为步骤添加笔记
+\end{minipage}
+\caption{复盘模式加载棋谱与步骤笔记界面}
+\label{fig:review}
+\end{figure}
+
+\subsection{常见提示说明}
+
+\begin{table}[htbp]
+\centering\small
+\caption{常见提示与处理方式}
+\begin{tabular}{p{0.40\textwidth}p{0.46\textwidth}}
+\toprule
+提示信息（摘要） & 含义与处理 \\
+\midrule
+\texttt{The input is invalid...} & 输入不是合法数字或格式错误，重新输入 \\
+\texttt{The position is out of range...} & 坐标不在 0$\sim$14 范围，重新输入 \\
+\texttt{There has been an chess already...} & 该位置已有棋子，重新输入 \\
+\texttt{This is not permitted due to the rule...} & 黑棋落点为禁手，不能在此落子 \\
+\texttt{There is no chess to undo.} & 没有足够历史可悔棋 \\
+\texttt{The chess table is full, White chess win.} & 棋盘已满 225 子且无人五连，判白胜 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ======================================================================
+\section{AI 工具使用说明}
+
+本人在完成本次大作业的过程中使用了对话式 AI 编程助手作为学习与辅助工具。AI 主要用于以下环节：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{C 语言与项目组织学习}：向 AI 询问指针、数组、文件操作、头文件保护、\texttt{extern}、\texttt{static} 的作用、多文件拆分和 GCC 编译链接等语法知识，帮助理解而不是代替自己编写代码。
+  \item \textbf{代码检查与调试建议}：把自己写的代码交给 AI 检查，AI 指出过变量未初始化、数组下标写错、函数缺少原型声明、头文件保护条件写反、\texttt{extern} 变量缺类型、重复定义以及部分禁手/评估逻辑中的问题，本人根据讲解确认后自行修改并重新编译测试。
+  \item \textbf{算法思路讨论与对比实验}：和 AI 讨论过贪心评分、双方加权、negamax、alpha-beta、VCF、棋型权重、活二/眠二奖励、禁手缓存和 \texttt{win\_at} 优化等方案；AI 协助编写了 \texttt{ai\_lab} 下的部分实验驱动与后台对比脚本，并帮助汇总胜率、搜索完成率和平均耗时等实验数据，最终是否采用某项改动由本人结合测试结果决定。
+  \item \textbf{代码清理与文档排版辅助}：使用 AI 协助删除注释掉的旧版本代码、整理全局变量集中定义以及生成 LaTeX 报告框架、绘制流程图和润色部分文字。报告中的技术内容、程序功能和实验结果均来自本人实际编写与运行的代码及测试记录。
+\end{enumerate}
+
+本人声明：程序的核心功能、算法实现和测试验证均由本人参与完成并对最终代码负责；AI 提供的代码片段、修改建议和文字内容均经过本人阅读、理解、实际编译或运行验证后才写入最终提交，没有直接提交未经检查的 AI 输出。如果需要完整的开发过程，可以访问本人创建的github仓库$https://github.com/zhouziyang253/c_class-$,此仓库据中的chess文件夹对应五子棋的代码。
+
+\newpage
+\appendix
+\section{函数调用关系与流程}
+\label{app:functions}
+
+\subsection{关键函数定义与调用关系}
+
+\subsubsection{棋盘与胜负模块（\texttt{board.c}）}
+
+\begin{table}[htbp]
+\centering\small
+\caption{棋盘与胜负函数}
+\begin{tabular}{p{0.23\textwidth}p{0.29\textwidth}p{0.34\textwidth}}
+\toprule
+函数 & 功能 & 调用关系/说明 \\
+\midrule
+\texttt{inside} & 判断坐标是否在 15$\times$15 棋盘内 & 被棋盘、禁手、评估、VCF 等多处调用 \\
+\texttt{drawChess} & 按行列编号打印棋盘 & 被主程序与复盘函数调用 \\
+\texttt{clear\_board} & 将棋盘全部置空 & 被复盘、加载棋谱调用 \\
+\texttt{play} & 在指定位置放置棋子 & 被主循环、悔棋、复盘调用 \\
+\texttt{rowWin} / \texttt{lineWin} / \texttt{tiltWin} / \texttt{stiltWin} & 分别扫描横、竖、两条斜线方向的五连 & 被 \texttt{Win} 调用 \\
+\texttt{Win} & 汇总四个方向判断某方是否五连 & 被 \texttt{ai\_chess} 根节点、主循环、复盘调用 \\
+\texttt{win\_at} & 只检查落点四个方向是否形成五连及以上 & 被搜索、VCF、叶子评估调用；比全盘扫描快 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{缓存与禁手模块（\texttt{cache.c}、\texttt{forbid.c}）}
+
+\begin{table}[htbp]
+\centering\small
+\caption{缓存与禁手函数}
+\begin{tabular}{p{0.23\textwidth}p{0.29\textwidth}p{0.34\textwidth}}
+\toprule
+函数 & 功能 & 调用关系/说明 \\
+\midrule
+\texttt{cache\_find} & 在 256 页缓存中查找当前棋盘与落点的禁手判断结果 & 被 \texttt{forbid\_chess} 调用 \\
+\texttt{cache\_put} & 将新的禁手判断结果写入循环缓存 & 被 \texttt{forbid\_chess} 调用 \\
+\texttt{countchess} & 统计经过某点在指定方向上的连续黑子总数 & 被 \texttt{forbid\_chess} 调用，用于区分恰好五连与长连 \\
+\texttt{count\_fours} & 统计黑棋在某落点形成的“四”的个数（5 格窗口 4 子 1 空、去重） & 被 \texttt{forbid\_chess} 调用，用于双四判断 \\
+\texttt{count\_real\_threes} & 统计黑棋在某落点形成的真正活三数量 & 被 \texttt{forbid\_chess} 调用，用于三三判断 \\
+\texttt{forbid\_chess} & 综合判断黑棋落点是否禁手：先区分五连/长连，否则检查双四、三三 & 被根节点、搜索内部、叶子高分点和 VCF 调用 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+禁手判断算法要点：先查缓存；未命中时增加 \texttt{forbid\_calls}，超过 \texttt{FORBID\_BUDGET} 则置 \texttt{budget\_hit} 并按非禁手返回。将落点临时放黑子后，四个方向用 \texttt{countchess} 得到连子数：若出现恰好 5 连则优先判为合法五连；若出现 $\ge6$ 连则判长连禁手；否则再调用 \texttt{count\_real\_threes} 与 \texttt{count\_fours}，若活三数 $\ge2$ 或四数 $\ge2$ 则为三三或双四禁手。判断结束后还原棋盘并按预算情况写入缓存。
+
+\subsubsection{评估模块（\texttt{eval.c}）}
+
+\begin{table}[htbp]
+\centering\small
+\caption{评估模块函数}
+\begin{tabular}{p{0.29\textwidth}p{0.31\textwidth}p{0.27\textwidth}}
+\toprule
+函数 & 功能 & 调用关系/说明 \\
+\midrule
+\texttt{near\_chess} & 判断某点周围 range 范围内是否有棋子 & 被 \texttt{possible\_position} 调用 \\
+\texttt{possible\_position} & 生成所有空点且周围 2 格内有棋子的候选点 & 被根搜索、\texttt{se\_negamax}、叶子评估、VCF 调用 \\
+\texttt{point\_score} & 临时落子后统计四方向所有 5 格窗口内己方棋子数量并累加基础分 & 被候选排序与 \texttt{se\_leaf\_eval} 调用 \\
+\texttt{se\_order\_score} & 统计周围 2 格内双方棋子加权分，作为便宜粗排分 & 仅用于 \texttt{se\_leaf\_eval} 候选预筛选 \\
+\texttt{shape\_count\_fours} & 统计落点形成多少个不同的“四”，黑棋排除长连假四 & 被 \texttt{shape\_points} 调用 \\
+\texttt{shape\_count\_open\_fours} & 统计连续四子且两端为空、黑棋不导致长连的活四数量 & 被 \texttt{shape\_points} 调用 \\
+\texttt{shape\_count\_threes} & 统计直活三、跳活三、眠三数量并去重取最强类别 & 被 \texttt{shape\_points} 调用 \\
+\texttt{shape\_count\_twos} & 统计活二、眠二数量，并避免把跳三的一部分重复算成活二 & 被 \texttt{shape\_points} 调用 \\
+\texttt{shape\_points} & 将四、活四、三、二的数量按优先级换算成棋型奖励分 & 被 \texttt{se\_leaf\_eval} 调用 \\
+\texttt{se\_leaf\_eval} & 叶子静态评估：对前 24 个候选计算双方最佳“基础分 + 2 倍棋型分”并取差值 & 被 \texttt{se\_leaf\_eval\_q} 调用 \\
+\texttt{se\_leaf\_eval\_q} & 叶子强制五处理：检查一步成五、对手五点、必须堵五并递归模拟 & 被 \texttt{se\_negamax} 在深度为 0 时调用 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{VCF、搜索与复盘模块（\texttt{vcf.c}、\texttt{ai.c}、\texttt{review.c}）}
+
+\begin{table}[htbp]
+\centering\small
+\caption{搜索、VCF 与复盘函数}
+\begin{tabular}{p{0.24\textwidth}p{0.30\textwidth}p{0.32\textwidth}}
+\toprule
+函数 & 功能 & 调用关系/说明 \\
+\midrule
+\texttt{find\_five\_points} & 在刚形成四的局面中找出所有下一手成五点（去重、黑棋排除禁手） & 被 \texttt{vcf} 调用 \\
+\texttt{vcf\_win\_now} & 判断某方当前是否存在合法一步成五 & 被 \texttt{vcf} 调用 \\
+\texttt{vcf} & 递归连续冲四搜索：直接成五、枚举冲四、双五点、对手被迫堵、递归继续 & 被 \texttt{ai\_chess} 调用，内部递归自身 \\
+\texttt{se\_negamax} & negamax + alpha-beta 搜索；候选排序、黑棋禁手检查、成五判断、超时控制 & 被根搜索调用并递归自身；叶子调用 \texttt{se\_leaf\_eval\_q} \\
+\texttt{ai\_chess} & 单步决策总入口：一步胜/堵五、VCF、根排序、迭代加深、兜底与黑棋最终禁手确认 & 被主循环人机模式调用 \\
+\texttt{clear\_notes}, \texttt{save\_notes}, \texttt{load\_notes} & 清空/保存/加载笔记 & 被复盘模式调用 \\
+\texttt{clear\_history}, \texttt{save\_game}, \texttt{load\_game}, \texttt{replay\_game} & 清空/保存/加载棋谱与逐步复盘 & 被主循环及复盘模式调用 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{核心函数调用关系图}
+
+图 \ref{fig:callgraph} 给出了 AI 决策核心链路的函数调用关系。箭头表示“调用方 $\rightarrow$ 被调用方”；为避免连线过于密集，\texttt{possible\_position}、\texttt{inside}、\texttt{win\_at} 以及 \texttt{forbid\_chess} 等公共辅助函数在多个模块中被复用，其详细调用位置见上方函数表。
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  fn/.style={draw,rounded corners,fill=white,font=\scriptsize,inner sep=2.5pt,align=center},
+  ai/.style={fn,fill=blue!7},
+  ev/.style={fn,fill=green!8},
+  vc/.style={fn,fill=orange!10},
+  fo/.style={fn,fill=red!8},
+  re/.style={fn,fill=gray!10},
+  arr/.style={-{Latex[length=1.6mm]},thick}
+]
+  \node[re] (main) at (0,1.0) {\texttt{main}};
+  \node[ai] (ai) at (-2.2,-0.3) {\texttt{ai\_chess}};
+  \node[re] (review) at (6.0,-0.3) {\texttt{review.c 函数组}\\ \texttt{save\_game / load\_game}\\ \texttt{replay\_game / notes}};
+  \node[ai] (win) at (-7.2,-0.3) {\texttt{Win}\\ \texttt{rowWin / lineWin}\\ \texttt{tiltWin / stiltWin}};
+  \node[vc] (vcf) at (-6.0,-1.9) {\texttt{vcf}};
+  \node[ai] (se) at (-2.2,-1.9) {\texttt{se\_negamax}};
+  \node[fo] (fc) at (3.3,-1.9) {\texttt{forbid\_chess}};
+  \node[vc] (ffp) at (-7.6,-3.5) {\texttt{find\_five\_points}};
+  \node[vc] (vwn) at (-4.8,-3.5) {\texttt{vcf\_win\_now}};
+  \node[ev] (q) at (-2.2,-3.5) {\texttt{se\_leaf\_eval\_q}};
+  \node[ev] (leaf) at (-2.2,-5.0) {\texttt{se\_leaf\_eval}};
+  \node[fn] (cache) at (1.6,-3.5) {\texttt{cache\_find}\\ \texttt{cache\_put}};
+  \node[fn] (cnt) at (5.2,-3.5) {\texttt{countchess}\\ \texttt{count\_fours}\\ \texttt{count\_real\_threes}};
+  \node[ev] (ps) at (-4.8,-6.6) {\texttt{point\_score}};
+  \node[ev] (sp) at (-0.2,-6.6) {\texttt{shape\_points}};
+  \node[ev] (sc) at (-0.2,-8.3) {\texttt{shape\_count\_fours}\\ \texttt{shape\_count\_open\_fours}\\ \texttt{shape\_count\_threes}\\ \texttt{shape\_count\_twos}};
+
+  \draw[arr] (main) -- (ai);
+  \draw[arr] (main) -- (review);
+  \draw[arr] (main) -- (win);
+  \draw[arr] (ai) -- (vcf);
+  \draw[arr] (ai) -- (se);
+  \draw[arr] (ai) -- (fc);
+  \draw[arr] (ai) -- (win);
+  \draw[arr] (vcf) -- (ffp);
+  \draw[arr] (vcf) -- (vwn);
+  \draw[arr] (se) -- (q);
+  \draw[arr] (q) -- (leaf);
+  \draw[arr] (leaf) -- (ps);
+  \draw[arr] (leaf) -- (sp);
+  \draw[arr] (sp) -- (sc);
+  \draw[arr] (fc) -- (cache);
+  \draw[arr] (fc) -- (cnt);
+  \draw[arr,dashed] (vcf) to[bend left=18] (fc);
+  \draw[arr,dashed] (q) to[bend right=14] (fc);
+  \draw[arr,dashed] (leaf) to[bend right=20] (fc);
+\end{tikzpicture}%
+}
+
+\vspace{0.3em}
+\fbox{\parbox{0.95\textwidth}{\scriptsize\raggedright
+\textbf{图例：}\legendbox{gray!45}{主控与复盘（\texttt{main}、review.c 函数组）}\quad
+\legendbox{blue!35}{搜索与胜负接口（\texttt{ai\_chess}、\texttt{se\_negamax}、\texttt{Win}）}\quad
+\legendbox{green!50}{评估模块（\texttt{eval.c}）}\\
+\legendbox{orange!60}{VCF 模块（\texttt{vcf.c}）}\quad
+\legendbox{red!50}{禁手模块（\texttt{forbid.c}）}\quad
+实线箭头：直接调用；\quad 虚线箭头：跨模块条件调用（VCF、叶子评估调用 \texttt{forbid\_chess}）
+}}
+\caption{核心函数调用关系图}
+\label{fig:callgraph}
+\end{figure}
+
+\subsection{程序整体调用流程图}
+
+图 \ref{fig:overallflow} 给出了程序从启动到结束的整体调用流程，包括模式选择、复盘分支、人人/人机落子与悔棋、AI 决策、胜负与满盘判断、保存棋谱等环节。
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=2.5pt,text width=4.3cm},
+  sidebox/.style={box,text width=4.1cm},
+  startbox/.style={box,fill=green!8,rounded corners=8pt,text width=2.2cm},
+  decision/.style={draw,diamond,aspect=2.4,align=center,font=\scriptsize,inner sep=1pt},
+  arr/.style={-{Latex[length=1.6mm]},thick}
+]
+  \node[startbox] (start) at (0,0) {程序启动};
+  \node[box] (init) at (0,-0.95) {\texttt{main}：初始化棋盘、\\调用 \texttt{drawChess}};
+  \node[box] (mode) at (0,-2.0) {输入模式 \texttt{mode}\\1 人人 / 2 人机 / 3 复盘};
+  \node[decision] (isreview) at (0,-3.15) {\texttt{mode==3}?};
+  \node[sidebox] (review) at (5.1,-3.15) {复盘：输入文件名 $\rightarrow$\\ \texttt{clear\_history/clear\_notes}\\ $\rightarrow$ \texttt{load\_game} $\rightarrow$ \texttt{replay\_game}\\ $\rightarrow$ \texttt{save\_notes} $\rightarrow$ 返回菜单};
+  \node[box] (side) at (0,-4.35) {\texttt{mode==2} 时选择执黑/执白，\\确定 \texttt{ai} 与 \texttt{human}；\texttt{mode==1} 跳过};
+  \node[box] (loop) at (0,-5.55) {进入对局 \texttt{while} 循环\\当前行棋方为 \texttt{color}};
+  \node[decision] (isai) at (0,-6.75) {\texttt{mode==2}\\且 \texttt{color==ai}?};
+  \node[sidebox] (aibox) at (-4.65,-6.75) {AI 分支：调用 \texttt{ai\_chess}\\落子、记录 \texttt{chesshistory}\\并 \texttt{count++}};
+  \node[sidebox] (humanbox) at (4.65,-6.75) {玩家分支：输入并校验坐标\\输入 \texttt{-1 -1} 则悔棋回退\\合法落子后记录历史、\texttt{count++}};
+  \node[box] (check) at (0,-8.25) {\texttt{Win} 判断五连；若无人五连\\且 \texttt{count==225}，判白棋获胜};
+  \node[decision] (over) at (0,-9.45) {终局?};
+  \node[box] (save) at (0,-10.55) {询问是否保存；\\是则 \texttt{save\_game} 写出棋谱};
+  \node[startbox] (end) at (0,-11.55) {结束};
+
+  \draw[arr] (start) -- (init);
+  \draw[arr] (init) -- (mode);
+  \draw[arr] (mode) -- (isreview);
+  \draw[arr] (isreview) -- node[above,font=\scriptsize]{是} (review);
+  \draw[arr] (isreview) -- node[right,font=\scriptsize]{否} (side);
+  \draw[arr] (side) -- (loop);
+  \draw[arr] (loop) -- (isai);
+  \draw[arr] (isai) -- node[above,font=\scriptsize]{是} (aibox);
+  \draw[arr] (isai) -- node[above,font=\scriptsize]{否} (humanbox);
+  \draw[arr] (aibox.south) to[out=-90,in=180] (check.west);
+  \draw[arr] (humanbox.south) to[out=-90,in=0] (check.east);
+  \draw[arr] (check) -- (over);
+  \draw[arr] (over) -- node[right,font=\scriptsize]{是} (save);
+  \draw[arr] (save) -- (end);
+  \draw[arr] (over.east) -- (7.25,-9.45) -- (7.25,-5.55) -- (loop.east);
+  \node[font=\scriptsize,above] at (4.9,-5.55) {否，切换 \texttt{color}};
+\end{tikzpicture}
+\caption{程序整体调用流程图}
+\label{fig:overallflow}
+\end{figure}
+
+\end{document}
