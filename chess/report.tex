@@ -293,7 +293,7 @@ AI 的核心是带 alpha-beta 剪枝的 negamax 搜索，并结合迭代加深�
 
 \subsection{编译与运行}
 
-在 Linux 环境下进入 \texttt{chess\_play} 源码目录，使用 GCC 编译所有源文件并生成可执行文件：
+在 Linux 环境下进入文件所在源码目录，使用 GCC 编译所有源文件并生成可执行文件：
 
 \begin{center}
 \texttt{gcc -O3 -flto -Wall -Wextra *.c -o main}\\
@@ -314,11 +314,11 @@ AI 的核心是带 alpha-beta 剪枝的 negamax 搜索，并结合迭代加深�
   \item \textbf{使用 MSYS2 / MinGW-w64 命令行（推荐）}\\
   安装 MSYS2 后打开 “MSYS2 UCRT64” 终端，安装或确认已安装 GCC（命令 \texttt{gcc --version} 能看到版本号）。进入源码目录后执行：
   \begin{center}
-  \texttt{cd /c/你的路径/chess\_play}\\
+  \texttt{cd 文件所在目录}\\
   \texttt{gcc -O3 -flto main.c ai.c board.c cache.c eval.c forbid.c global.c review.c vcf.c -o main.exe}\\
   \texttt{./main.exe}
   \end{center}
-  如果不习惯 MSYS2 路径，也可以在 Windows 命令提示符或 PowerShell 中把 GCC 的 \texttt{bin} 目录加入 PATH 后，在 \texttt{chess\_play} 目录执行：
+  如果不习惯 MSYS2 路径，也可以在 Windows 命令提示符或 PowerShell 中把 GCC 的 \texttt{bin} 目录加入 PATH 后，在文件目录目录执行：
   \begin{center}
   \texttt{gcc -O3 -flto main.c ai.c board.c cache.c eval.c forbid.c global.c review.c vcf.c -o main.exe}\\
   \texttt{main.exe} \quad（PowerShell 中使用 \texttt{.\\main.exe}）
